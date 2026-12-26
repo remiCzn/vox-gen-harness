@@ -1,0 +1,55 @@
+vox-gen-harness : génère un fichier MagicaVoxel .vox depuis une description JSON.
+
+USAGE
+  vox-gen-harness <spec.json | -> <sortie.vox> [--preview <sortie.png>]
+  "-" lit le JSON sur stdin.
+
+FORMAT
+  {
+    "size": [sx, sy, sz],                  // 1..=256 par axe
+    "palette": { "nom": "#rrggbb", ... },  // 255 max ; index = ordre alphabétique des noms
+    "ops": [ ... ]                         // appliquées dans l'ordre, la dernière écrase
+  }
+
+OPS  (coordonnées entières, bornes min/max INCLUSES)
+  {"op":"box",        "min":[x,y,z], "max":[x,y,z], "color":"nom"}
+  {"op":"hollow_box", "min":[x,y,z], "max":[x,y,z], "color":"nom", "thickness":1}
+  {"op":"cylinder",   "center":[x,y], "z_min":0, "z_max":5, "radius":3.5, "color":"nom"}
+                      // vertical (axe Z), z_min/z_max inclus
+  {"op":"sphere",     "center":[x,y,z], "radius":3.5, "color":"nom"}
+  {"op":"subtract",   "min":[x,y,z], "max":[x,y,z]}          // efface
+  {"op":"voxel",      "pos":[x,y,z], "color":"nom"}
+  {"op":"mirror",     "axis":"x"}   // axis : x, y ou z
+
+CYLINDRE ET SPHÈRE
+  center et radius peuvent être décimaux. Le centre du voxel (x,y,z) est au point (x,y,z) ;
+  il est rempli si sa distance au centre (à l'axe pour le cylindre) est <= radius.
+  Largeur impaire : centre entier (center 4, radius 3 -> voxels 1 à 7).
+  Largeur paire : centre en .5 (center 7.5, radius 4 -> voxels 4 à 11).
+
+MIRROR
+  Recopie tout ce qui est déjà dessiné de l'autre côté du centre de la grille :
+  x -> sx-1-x (de même y -> sy-1-y, z -> sz-1-z). Seuls les voxels vides sont remplis,
+  rien n'est effacé ni écrasé. Les ops placées après ne sont pas recopiées :
+  dessiner un côté, puis mirror, puis les détails asymétriques.
+
+REPÈRE
+  Z vers le haut. L'avant du modèle est -Y ; +X est à droite quand on le regarde de face.
+
+APERÇU (--preview) : 4 vues isométriques
+  haut gauche : avant (-Y) + côté +X     haut droite : côté +X + arrière (+Y)
+  bas gauche  : arrière (+Y) + côté -X   bas droite  : côté -X + avant (-Y)
+  Dans chaque vue, la première face citée est à gauche.
+
+SORTIE
+  stdout : {"output","bytes","voxels","bbox":{"min","max"},"warnings":[...],"preview"}
+  Lire "warnings" : op découpée par la grille, modèle vide.
+  Erreur : message sur stderr, code de sortie 1.
+
+EXEMPLE
+  {"size":[9,9,8],
+   "palette":{"mur":"#d8c8a0","porte":"#6b3a1e"},
+   "ops":[
+     {"op":"hollow_box","min":[0,0,0],"max":[8,8,6],"color":"mur"},
+     {"op":"box","min":[3,0,1],"max":[5,0,4],"color":"porte"}
+   ]}
