@@ -105,7 +105,7 @@ fn draw_view(grid: &VoxelGrid, rgba: &[u8; 1024]) -> (Vec<u8>, i32, i32) {
     // Fond neutre sombre (#1e1e24)
     let mut buf = vec![0u8; (w * h * 4) as usize];
     for px in buf.chunks_exact_mut(4) {
-        px.copy_from_slice(&[30, 30, 36, 255]);
+        px.copy_from_slice(&BACKGROUND);
     }
 
     // Parcours arrière -> avant (algorithme du peintre exact en isométrique)
@@ -176,7 +176,53 @@ fn draw_view(grid: &VoxelGrid, rgba: &[u8; 1024]) -> (Vec<u8>, i32, i32) {
     (buf, w, h)
 }
 
-pub fn render_preview_png(grid: &VoxelGrid, rgba: &[u8; 1024], path: &str) -> Result<(), String> {
+const BACKGROUND: [u8; 4] = [30, 30, 36, 255];
+
+/// Vue de dessus (+X à droite, +Y en haut) quadrillée tous les `tile` voxels, plus sombre en bas.
+fn draw_top(grid: &VoxelGrid, rgba: &[u8; 1024], tile: usize, width: usize) -> (Vec<u8>, usize) {
+    let s = ((width - 32) / grid.sx).min(768 / grid.sy).clamp(1, 16);
+    let (left, pad) = ((width - grid.sx * s) / 2, 16);
+    let height = grid.sy * s + pad * 2;
+    let mut buf = BACKGROUND.repeat(width * height);
+    let mut put = |x: usize, y: usize, col: [u8; 4]| {
+        let i = ((pad + y) * width + left + x) * 4;
+        buf[i..i + 4].copy_from_slice(&col);
+    };
+    for y in 0..grid.sy {
+        for x in 0..grid.sx {
+            let Some(z) = (0..grid.sz).rev().find(|&z| grid.get(x, y, z) != 0) else {
+                continue;
+            };
+            let ci = (grid.get(x, y, z) as usize - 1) * 4;
+            let base = [rgba[ci], rgba[ci + 1], rgba[ci + 2], 255];
+            let col = shade(base, 0.55 + 0.45 * (z + 1) as f32 / grid.sz as f32);
+            for py in 0..s {
+                for px in 0..s {
+                    put(x * s + px, (grid.sy - 1 - y) * s + py, col);
+                }
+            }
+        }
+    }
+    let line = [240, 240, 240, 255];
+    for x in (0..=grid.sx).step_by(tile) {
+        for y in 0..grid.sy * s {
+            put((x * s).min(grid.sx * s - 1), y, line);
+        }
+    }
+    for y in (0..=grid.sy).step_by(tile) {
+        for x in 0..grid.sx * s {
+            put(x, (y * s).min(grid.sy * s - 1), line);
+        }
+    }
+    (buf, height)
+}
+
+pub fn render_preview_png(
+    grid: &VoxelGrid,
+    rgba: &[u8; 1024],
+    path: &str,
+    tile: Option<usize>,
+) -> Result<(), String> {
     // Mosaïque 2x2 ; les quatre vues ont la même taille.
     let mut buf = Vec::new();
     let (mut w, mut h) = (0, 0);
@@ -190,6 +236,11 @@ pub fn render_preview_png(grid: &VoxelGrid, rgba: &[u8; 1024], path: &str) -> Re
         }
         w = vw * 2;
         h += vh;
+    }
+    if let Some(tile) = tile {
+        let (top, th) = draw_top(grid, rgba, tile, w as usize);
+        buf.extend_from_slice(&top);
+        h += th as i32;
     }
 
     let file = fs::File::create(path).map_err(|e| format!("Erreur création PNG {path} : {e}"))?;

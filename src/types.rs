@@ -66,3 +66,22 @@ pub struct VoxSpec {
     // Value pour désérialiser op par op et situer l'erreur
     pub ops: Vec<serde_json::Value>,
 }
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SceneSpec {
+    pub tile: usize,
+    pub objets: Vec<serde_json::Value>,
+}
+
+/// Soit `case`, soit la zone `de`..`a` (bornes incluses).
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Placement {
+    pub asset: String,
+    pub case: Option<Vec3>,
+    pub de: Option<Vec3>,
+    pub a: Option<Vec3>,
+    #[serde(default)]
+    pub rot: i32,
+}

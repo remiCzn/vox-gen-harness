@@ -1,0 +1,76 @@
+{
+ "tile": 16,
+ "objets": [
+  {
+   "asset": "herbe.vox",
+   "de": [
+    0,
+    0,
+    0
+   ],
+   "a": [
+    5,
+    4,
+    0
+   ]
+  },
+  {
+   "asset": "mur_chateau.vox",
+   "de": [
+    0,
+    4,
+    1
+   ],
+   "a": [
+    5,
+    4,
+    2
+   ]
+  },
+  {
+   "asset": "chevalier.vox",
+   "case": [
+    2,
+    2,
+    1
+   ],
+   "rot": 0
+  },
+  {
+   "asset": "cosmonaute.vox",
+   "case": [
+    4,
+    1,
+    1
+   ],
+   "rot": 270
+  },
+  {
+   "asset": "buisson.vox",
+   "case": [
+    0,
+    2,
+    1
+   ],
+   "rot": 0
+  },
+  {
+   "asset": "buisson.vox",
+   "case": [
+    5,
+    3,
+    1
+   ],
+   "rot": 90
+  },
+  {
+   "asset": "buisson.vox",
+   "case": [
+    1,
+    0,
+    1
+   ],
+   "rot": 180
+  }
+ ]
+}

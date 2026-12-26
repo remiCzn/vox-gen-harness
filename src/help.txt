@@ -41,6 +41,24 @@ APERÇU (--preview) : 4 vues isométriques
   bas gauche  : arrière (+Y) + côté -X   bas droite  : côté -X + avant (-Y)
   Dans chaque vue, la première face citée est à gauche.
 
+SCÈNE (un JSON avec "tile" : des .vox posés sur une grille de cases)
+  {"tile": 16,                     // côté d'une case en voxels, obligatoire
+   "objets": [
+     {"asset":"herbe.vox",  "de":[0,0,0], "a":[5,4,0]},   // remplit une zone, bornes incluses
+     {"asset":"chevalier.vox", "case":[2,1,1], "rot":90}  // un objet
+   ]}
+  "asset" est relatif au dossier du JSON. Les cases sont [x, y, niveau], à partir de 0.
+  "case" est le coin minimal de l'objet : un asset 16x16x32 occupe sa case et celle du dessus.
+  "rot" : 0, 90, 180, 270, antihoraire vu du dessus ; l'avant passe de -Y à +X, +Y, -X.
+  La taille de la scène est déduite des placements.
+  REFUSÉ : asset dont le "size" n'est pas multiple de tile sur les 3 axes, deux objets sur
+  une même case, case négative, scène de plus de 256 voxels par axe, zone qui n'est pas un
+  multiple de l'emprise de l'asset.
+  L'échelle du contenu (taille d'une porte, d'un personnage) n'est pas vérifiée : regarder
+  l'aperçu. Sous les 4 vues, une vue de dessus quadrillée par case (+X à droite, +Y en haut,
+  case [0,0] en bas à gauche, niveaux bas plus sombres).
+  La sortie ajoute "taille" (en cases) et "objets" : [{"index","asset","cases"}].
+
 SORTIE
   stdout : {"output","bytes","voxels","bbox":{"min","max"},"warnings":[...],"preview"}
   Lire "warnings" : op découpée par la grille, modèle vide.

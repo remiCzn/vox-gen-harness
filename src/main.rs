@@ -1,6 +1,7 @@
 use std::env;
 use std::fs;
 use std::io::{self, Read};
+use std::path::Path;
 use std::process;
 
 use serde_json::json;
@@ -8,12 +9,14 @@ use serde_json::json;
 use crate::codec::encode_vox;
 use crate::palette::compile_spec;
 use crate::png_generator::render_preview_png;
-use crate::types::VoxSpec;
+use crate::scene::compile_scene;
+use crate::types::{SceneSpec, VoxSpec};
 
 mod codec;
 mod grid;
 mod palette;
 mod png_generator;
+mod scene;
 mod types;
 
 // --- CLI ---
@@ -41,8 +44,22 @@ fn run() -> Result<(), String> {
         fs::read_to_string(&args[1]).map_err(|e| format!("Erreur lecture {} : {e}", args[1]))?
     };
 
-    let spec: VoxSpec = serde_json::from_str(&raw).map_err(|e| format!("JSON invalide : {e}"))?;
-    let (grid, rgba, mut warnings) = compile_spec(&spec)?;
+    let invalid = |e: serde_json::Error| format!("JSON invalide : {e}");
+    let is_scene = serde_json::from_str::<serde_json::Value>(&raw)
+        .map_err(invalid)?
+        .get("tile")
+        .is_some();
+    let (grid, rgba, mut warnings, scene) = if is_scene {
+        let spec: SceneSpec = serde_json::from_str(&raw).map_err(invalid)?;
+        // Avec "-" le parent est vide : les chemins partent du dossier courant.
+        let base = Path::new(&args[1]).parent().unwrap_or(Path::new(""));
+        let s = compile_scene(&spec, base)?;
+        (s.grid, s.rgba, Vec::new(), Some((spec.tile, s.taille, s.objets)))
+    } else {
+        let spec: VoxSpec = serde_json::from_str(&raw).map_err(invalid)?;
+        let (grid, rgba, warnings) = compile_spec(&spec)?;
+        (grid, rgba, warnings, None)
+    };
     let (bytes, voxel_count) = encode_vox(&grid, &rgba);
     fs::write(&args[2], &bytes).map_err(|e| format!("Erreur écriture {} : {e}", args[2]))?;
 
@@ -56,10 +73,15 @@ fn run() -> Result<(), String> {
         None => warnings.push("modèle vide".into()),
     }
     if args.len() == 5 {
-        render_preview_png(&grid, &rgba, &args[4])?;
+        let tile = scene.as_ref().map(|s| s.0);
+        render_preview_png(&grid, &rgba, &args[4], tile)?;
         report["preview"] = json!(args[4]);
     }
     report["warnings"] = json!(warnings);
+    if let Some((_, taille, objets)) = scene {
+        report["taille"] = json!(taille);
+        report["objets"] = json!(objets);
+    }
     println!("{report}");
     Ok(())
 }
