@@ -1,4 +1,4 @@
-// --- Scène : des .vox posés sur une grille de cases de `tile` voxels ---
+// --- Scene: .vox files placed on a grid of cells `tile` voxels wide ---
 
 use std::{collections::BTreeMap, fs, path::Path};
 
@@ -18,10 +18,10 @@ const MAX: usize = 256;
 pub struct Scene {
     pub grid: VoxelGrid,
     pub rgba: [u8; 1024],
-    /// Taille en cases.
-    pub taille: [usize; 3],
-    pub objets: Vec<Value>,
-    /// La scène sans les personnages animés, et ceux-ci à part.
+    /// Size in cells.
+    pub size: [usize; 3],
+    pub objects: Vec<Value>,
+    /// The scene without the animated characters, which are kept apart.
     fixed: VoxelGrid,
     actors: Vec<Actor>,
 }
@@ -31,9 +31,9 @@ struct Actor {
     anim: String,
     pos: Vec3,
     rot: i32,
-    /// Largeur et profondeur avant rotation.
+    /// Width and depth before rotation.
     size: [f32; 2],
-    /// Palette du personnage -> palette de la scène.
+    /// Character palette -> scene palette.
     colors: [u8; 256],
 }
 
@@ -46,16 +46,16 @@ fn load_actor(
     rgba: &mut [u8; 1024],
     used: &mut usize,
 ) -> Result<Actor, String> {
-    let fail = |e: String| format!("{} : {e}", path.display());
+    let fail = |e: String| format!("{}: {e}", path.display());
     let raw = fs::read_to_string(path).map_err(|e| fail(e.to_string()))?;
     let spec: RigSpec = serde_json::from_str(&raw).map_err(|e| fail(e.to_string()))?;
     let (rig, _) = compile_rig(spec).map_err(fail)?;
     if !rig.animations.contains_key(anim) {
-        return Err(fail(format!("animation inconnue \"{anim}\"")));
+        return Err(fail(format!("unknown animation \"{anim}\"")));
     }
     let grid = &rig.assembled;
     if [grid.sx, grid.sy, grid.sz] != model.size {
-        return Err(fail("taille différente de celle du .vox, le régénérer".into()));
+        return Err(fail("size differs from the .vox, generate it again".into()));
     }
     let mut colors = [0u8; 256];
     for (i, map) in colors.iter_mut().enumerate().skip(1) {
@@ -78,7 +78,7 @@ fn load_actor(
 fn color_index(rgba: &mut [u8; 1024], used: &mut usize, color: [u8; 4]) -> Result<u8, String> {
     let i = match rgba.as_chunks::<4>().0[..*used].iter().position(|&k| k == color) {
         Some(i) => i,
-        None if *used == 255 => return Err("plus de 255 couleurs au total".into()),
+        None if *used == 255 => return Err("more than 255 colors in total".into()),
         None => {
             rgba[*used * 4..*used * 4 + 4].copy_from_slice(&color);
             *used += 1;
@@ -89,7 +89,7 @@ fn color_index(rgba: &mut [u8; 1024], used: &mut usize, color: [u8; 4]) -> Resul
 }
 
 impl Actor {
-    /// Même rotation autour de Z que `place`, en coordonnées continues.
+    /// Same rotation around Z as `place`, in continuous coordinates.
     fn put(&self, face: Face) -> Face {
         let [sx, sy] = self.size;
         let turn = |[x, y, z]: [f32; 3], [sx, sy]: [f32; 2]| match self.rot {
@@ -109,26 +109,26 @@ impl Actor {
     }
 }
 
-// shortcut: toutes les images restent en mémoire, d'où 12 images/s ; les écrire au fil
-// de l'eau si les scènes s'allongent.
+// shortcut: all frames stay in memory, hence 12 fps; stream them to disk if scenes
+// get longer.
 const FPS: f32 = 12.0;
 
-/// Images d'une boucle de la scène et durée d'une image ; `None` sans personnage animé.
+/// Frames of one scene loop and the duration of a frame; `None` without an animated character.
 pub fn animate(scene: &Scene) -> Option<(Vec<Vec<Face>>, u16)> {
-    let duree = |a: &Actor| a.rig.animations[&a.anim].duree;
-    let total = scene.actors.iter().map(duree).reduce(f32::max)?;
+    let duration = |a: &Actor| a.rig.animations[&a.anim].duration;
+    let total = scene.actors.iter().map(duration).reduce(f32::max)?;
     let count = ((total * FPS).round() as usize).max(2);
     let fixed = grid_faces(&scene.fixed);
     let frames = (0..count)
         .map(|i| {
             let mut faces = fixed.clone();
             for actor in &scene.actors {
-                // Un nombre entier de cycles, pour que la boucle n'ait pas de saut.
-                let cycles = (total / duree(actor)).round().max(1.0);
+                // A whole number of cycles, so the loop has no jump.
+                let cycles = (total / duration(actor)).round().max(1.0);
                 let t = i as f32 / count as f32 * cycles;
-                let angles = rig::sample(&actor.rig, &actor.rig.animations[&actor.anim], t);
+                let pose = rig::sample(&actor.rig, &actor.rig.animations[&actor.anim], t);
                 faces.extend(
-                    rig::faces(&actor.rig, &angles)
+                    rig::faces(&actor.rig, &pose)
                         .into_iter()
                         .map(|f| actor.put(f)),
                 );
@@ -140,38 +140,38 @@ pub fn animate(scene: &Scene) -> Option<(Vec<Vec<Face>>, u16)> {
 }
 
 fn load(path: &Path) -> Result<Model, String> {
-    let bytes = fs::read(path).map_err(|e| format!("Erreur lecture {} : {e}", path.display()))?;
-    decode_vox(&bytes).map_err(|e| format!("{} : {e}", path.display()))
+    let bytes = fs::read(path).map_err(|e| format!("Cannot read {}: {e}", path.display()))?;
+    decode_vox(&bytes).map_err(|e| format!("{}: {e}", path.display()))
 }
 
-/// Emprise en cases après rotation.
+/// Footprint in cells after rotation.
 fn footprint(model: &Model, tile: usize, rot: i32) -> [i32; 3] {
     let [x, y, z] = model.size.map(|s| (s / tile) as i32);
     if rot % 180 == 0 { [x, y, z] } else { [y, x, z] }
 }
 
-/// Coins minimaux, en cases, des copies demandées par un placement.
+/// Minimum corners, in cells, of the copies a placement asks for.
 fn anchors(p: &Placement, foot: [i32; 3], max_cell: i32) -> Result<Vec<Vec3>, String> {
-    let (de, a) = match (p.case, p.de, p.a) {
+    let (from, to) = match (p.cell, p.from, p.to) {
         (Some(c), None, None) => (c, std::array::from_fn(|i| c[i].saturating_add(foot[i] - 1))),
-        (None, Some(de), Some(a)) => (de, a),
-        _ => return Err("il faut soit \"case\", soit \"de\" et \"a\"".into()),
+        (None, Some(from), Some(to)) => (from, to),
+        _ => return Err("give either \"cell\", or \"from\" and \"to\"".into()),
     };
-    if (0..3).any(|i| de[i] < 0 || de[i] > a[i] || a[i] >= max_cell) {
+    if (0..3).any(|i| from[i] < 0 || from[i] > to[i] || to[i] >= max_cell) {
         return Err(format!(
-            "cases hors scène : elles vont de 0 à {} par axe (256 voxels), avec \"de\" <= \"a\"",
+            "cells outside the scene: they go from 0 to {} per axis (256 voxels), with \"from\" <= \"to\"",
             max_cell - 1
         ));
     }
-    if (0..3).any(|i| (a[i] - de[i] + 1) % foot[i] != 0) {
+    if (0..3).any(|i| (to[i] - from[i] + 1) % foot[i] != 0) {
         return Err(format!(
-            "la zone n'est pas un multiple de l'emprise {foot:?} de l'asset"
+            "the area is not a multiple of the asset footprint {foot:?}"
         ));
     }
     let mut out = Vec::new();
-    for z in (de[2]..=a[2]).step_by(foot[2] as usize) {
-        for y in (de[1]..=a[1]).step_by(foot[1] as usize) {
-            for x in (de[0]..=a[0]).step_by(foot[0] as usize) {
+    for z in (from[2]..=to[2]).step_by(foot[2] as usize) {
+        for y in (from[1]..=to[1]).step_by(foot[1] as usize) {
+            for x in (from[0]..=to[0]).step_by(foot[0] as usize) {
                 out.push([x, y, z]);
             }
         }
@@ -179,22 +179,22 @@ fn anchors(p: &Placement, foot: [i32; 3], max_cell: i32) -> Result<Vec<Vec3>, St
     Ok(out)
 }
 
-/// `base` : dossier auquel sont relatifs les chemins des assets.
+/// `base`: directory that asset paths are relative to.
 pub fn compile_scene(spec: &SceneSpec, base: &Path) -> Result<Scene, String> {
     let tile = spec.tile;
     if !(1..=MAX).contains(&tile) {
-        return Err(format!("tile invalide : {tile} (1..=256)"));
+        return Err(format!("invalid tile: {tile} (1..=256)"));
     }
-    if spec.objets.is_empty() {
-        return Err("scène sans objet".into());
+    if spec.objects.is_empty() {
+        return Err("scene without objects".into());
     }
 
     let mut placements = Vec::new();
-    for (i, raw) in spec.objets.iter().enumerate() {
-        let fail = |e: String| format!("objet #{i} {raw} : {e}");
+    for (i, raw) in spec.objects.iter().enumerate() {
+        let fail = |e: String| format!("object #{i} {raw}: {e}");
         let p = Placement::deserialize(raw).map_err(|e| fail(e.to_string()))?;
         if ![0, 90, 180, 270].contains(&p.rot) {
-            return Err(fail("rot doit valoir 0, 90, 180 ou 270".into()));
+            return Err(fail("rot must be 0, 90, 180 or 270".into()));
         }
         placements.push(p);
     }
@@ -213,7 +213,7 @@ pub fn compile_scene(spec: &SceneSpec, base: &Path) -> Result<Scene, String> {
     }
     if !rejected.is_empty() {
         return Err(format!(
-            "Assets dont la taille n'est pas un multiple de tile={tile} : {}",
+            "Assets whose size is not a multiple of tile={tile}: {}",
             rejected.join(", ")
         ));
     }
@@ -221,21 +221,21 @@ pub fn compile_scene(spec: &SceneSpec, base: &Path) -> Result<Scene, String> {
     let max_cell = (MAX / tile) as i32;
     let mut occupied = BTreeMap::new();
     let mut copies = Vec::new();
-    let mut objets = Vec::new();
-    let mut taille = [0usize; 3];
+    let mut objects = Vec::new();
+    let mut size = [0usize; 3];
     for (i, p) in placements.iter().enumerate() {
         let foot = footprint(&models[&p.asset], tile, p.rot);
         let mut cells = Vec::new();
-        for at in anchors(p, foot, max_cell).map_err(|e| format!("objet #{i} ({}) : {e}", p.asset))? {
+        for at in anchors(p, foot, max_cell).map_err(|e| format!("object #{i} ({}): {e}", p.asset))? {
             for dz in 0..foot[2] {
                 for dy in 0..foot[1] {
                     for dx in 0..foot[0] {
                         let cell = [at[0] + dx, at[1] + dy, at[2] + dz];
                         if let Some(j) = occupied.insert(cell, i) {
-                            return Err(format!("objets #{j} et #{i} sur la même case {cell:?}"));
+                            return Err(format!("objects #{j} and #{i} on the same cell {cell:?}"));
                         }
                         for a in 0..3 {
-                            taille[a] = taille[a].max(cell[a] as usize + 1);
+                            size[a] = size[a].max(cell[a] as usize + 1);
                         }
                         cells.push(cell);
                     }
@@ -243,10 +243,10 @@ pub fn compile_scene(spec: &SceneSpec, base: &Path) -> Result<Scene, String> {
             }
             copies.push((&p.asset, at, p.rot, p.anim.as_deref()));
         }
-        objets.push(json!({ "index": i, "asset": p.asset, "cases": cells }));
+        objects.push(json!({ "index": i, "asset": p.asset, "cells": cells }));
     }
 
-    let mut grid = VoxelGrid::new(taille.map(|c| c * tile))?;
+    let mut grid = VoxelGrid::new(size.map(|c| c * tile))?;
     let mut fixed = grid.clone();
     let mut actors = Vec::new();
     let mut rgba = [0u8; 1024];
@@ -271,14 +271,14 @@ pub fn compile_scene(spec: &SceneSpec, base: &Path) -> Result<Scene, String> {
     Ok(Scene {
         grid,
         rgba,
-        taille,
-        objets,
+        size,
+        objects,
         fixed,
         actors,
     })
 }
 
-/// Recopie un modèle, `pos` étant le coin minimal de son volume tourné.
+/// Copies a model; `pos` is the minimum corner of its rotated volume.
 fn place(
     grid: &mut VoxelGrid,
     rgba: &mut [u8; 1024],
@@ -317,21 +317,21 @@ mod tests {
         grid.set(1, 0, 0, 1);
         let dir = std::env::temp_dir();
         fs::write(dir.join("scene-test.vox"), encode_vox(&grid, &[255; 1024]).0).unwrap();
-        let scene = |objets: Value| {
-            let spec = json!({ "tile": 4, "objets": objets });
+        let scene = |objects: Value| {
+            let spec = json!({ "tile": 4, "objects": objects });
             compile_scene(&serde_json::from_value(spec).unwrap(), &dir)
         };
-        let one = json!({"asset":"scene-test.vox","case":[1,0,0],"rot":90});
+        let one = json!({"asset":"scene-test.vox","cell":[1,0,0],"rot":90});
         assert_eq!(scene(json!([one])).unwrap().grid.get(7, 1, 0), 1);
         assert!(scene(json!([one, one])).is_err());
 
         let rig = json!({"size": [4, 4, 4], "palette": {"a": "#ffffff"},
-            "parts": [{"nom": "p", "ops": [{"op":"voxel","pos":[1,0,0],"color":"a"}]}],
-            "poses": {"r": {}}, "animations": {"a": {"poses": ["r"], "duree": 0.5}}});
+            "parts": [{"name": "p", "ops": [{"op":"voxel","pos":[1,0,0],"color":"a"}]}],
+            "poses": {"r": {}}, "animations": {"a": {"poses": ["r"], "duration": 0.5}}});
         fs::write(dir.join("scene-test.json"), rig.to_string()).unwrap();
-        let played = json!({"asset":"scene-test.vox","case":[1,0,0],"rot":90,"anim":"a"});
+        let played = json!({"asset":"scene-test.vox","cell":[1,0,0],"rot":90,"anim":"a"});
         let (frames, _) = animate(&scene(json!([played])).unwrap()).unwrap();
-        // Au repos, le personnage animé occupe exactement le voxel (7, 1, 0).
+        // At rest, the animated character fills exactly voxel (7, 1, 0).
         let corners: Vec<_> = frames[0].iter().flat_map(|f| f.corners).collect();
         assert!(corners.iter().all(|c| (7.0..=8.0).contains(&c[0])));
         assert!(corners.iter().all(|c| (1.0..=2.0).contains(&c[1])));

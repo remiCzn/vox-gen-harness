@@ -1,4 +1,4 @@
-// --- Personnage en morceaux : un .vox par morceau, un squelette et des poses d'aperçu ---
+// --- Character in parts: one .vox per part, a skeleton and preview poses ---
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -8,18 +8,18 @@ use crate::{
     grid::VoxelGrid,
     palette::compile_spec,
     png_generator::{Face, grid_faces},
-    types::{Animation, Part, RigSpec, VoxSpec},
+    types::{Animation, Move, Part, RigSpec, VoxSpec},
 };
 
-pub type Angles = BTreeMap<String, [f32; 3]>;
+pub type Pose = BTreeMap<String, Move>;
 
 const FPS: f32 = 24.0;
 
 pub struct Piece {
-    pub nom: String,
+    pub name: String,
     parent: Option<usize>,
     pivot: [f32; 3],
-    /// Dans le repère du personnage.
+    /// In character space.
     pub grid: VoxelGrid,
 }
 
@@ -27,11 +27,11 @@ pub struct Rig {
     pub pieces: Vec<Piece>,
     pub assembled: VoxelGrid,
     pub rgba: [u8; 1024],
-    pub poses: BTreeMap<String, Angles>,
+    pub poses: BTreeMap<String, Pose>,
     pub animations: BTreeMap<String, Animation>,
 }
 
-// Les noms deviennent des noms de fichiers.
+// Names become file names.
 fn check_name(name: &str) -> Result<(), String> {
     let ok = !name.is_empty()
         && name
@@ -40,16 +40,16 @@ fn check_name(name: &str) -> Result<(), String> {
     if ok {
         Ok(())
     } else {
-        Err(format!("nom invalide \"{name}\" (lettres, chiffres, _ et -)"))
+        Err(format!("invalid name \"{name}\" (letters, digits, _ and -)"))
     }
 }
 
 fn parents(parts: &[Part]) -> Result<Vec<Option<usize>>, String> {
     let mut index = BTreeMap::new();
     for (i, part) in parts.iter().enumerate() {
-        check_name(&part.nom)?;
-        if index.insert(part.nom.to_lowercase(), i).is_some() {
-            return Err(format!("morceau en double : {}", part.nom));
+        check_name(&part.name)?;
+        if index.insert(part.name.to_lowercase(), i).is_some() {
+            return Err(format!("duplicate part: {}", part.name));
         }
     }
     let parents = parts
@@ -57,8 +57,8 @@ fn parents(parts: &[Part]) -> Result<Vec<Option<usize>>, String> {
         .map(|part| match &part.parent {
             None => Ok(None),
             Some(p) => match index.get(&p.to_lowercase()) {
-                Some(&i) if parts[i].nom == *p => Ok(Some(i)),
-                _ => Err(format!("{} : parent inconnu \"{p}\"", part.nom)),
+                Some(&i) if parts[i].name == *p => Ok(Some(i)),
+                _ => Err(format!("{}: unknown parent \"{p}\"", part.name)),
             },
         })
         .collect::<Result<Vec<_>, _>>()?;
@@ -67,7 +67,7 @@ fn parents(parts: &[Part]) -> Result<Vec<Option<usize>>, String> {
         let mut at = Some(start);
         while let Some(i) = at {
             if !seen.insert(i) {
-                return Err(format!("cycle de parents autour de {}", parts[i].nom));
+                return Err(format!("parent cycle around {}", parts[i].name));
             }
             at = parents[i];
         }
@@ -77,29 +77,33 @@ fn parents(parts: &[Part]) -> Result<Vec<Option<usize>>, String> {
 
 pub fn compile_rig(spec: RigSpec) -> Result<(Rig, Vec<String>), String> {
     if spec.parts.is_empty() {
-        return Err("aucun morceau dans \"parts\"".into());
+        return Err("no part in \"parts\"".into());
     }
     let parents = parents(&spec.parts)?;
-    for (pose, angles) in &spec.poses {
-        check_name(pose)?;
-        if let Some(n) = angles
+    for (name, pose) in &spec.poses {
+        check_name(name)?;
+        if let Some(n) = pose
             .keys()
-            .find(|n| spec.parts.iter().all(|p| p.nom != **n))
+            .find(|n| spec.parts.iter().all(|p| p.name != **n))
         {
-            return Err(format!("pose {pose} : morceau inconnu \"{n}\""));
+            return Err(format!("pose {name}: unknown part \"{n}\""));
+        }
+        // Beyond this, the preview image would be oversized.
+        if pose.values().any(|m| m.pos.iter().any(|v| v.abs() > 256.0)) {
+            return Err(format!("pose {name}: \"pos\" is limited to 256 voxels"));
         }
     }
 
     for (name, anim) in &spec.animations {
         check_name(name)?;
         if anim.poses.is_empty() {
-            return Err(format!("animation {name} : aucune pose"));
+            return Err(format!("animation {name}: no pose"));
         }
         if let Some(p) = anim.poses.iter().find(|p| !spec.poses.contains_key(*p)) {
-            return Err(format!("animation {name} : pose inconnue \"{p}\""));
+            return Err(format!("animation {name}: unknown pose \"{p}\""));
         }
-        if !(0.1..=10.0).contains(&anim.duree) {
-            return Err(format!("animation {name} : duree doit être entre 0.1 et 10 s"));
+        if !(0.1..=10.0).contains(&anim.duration) {
+            return Err(format!("animation {name}: duration must be between 0.1 and 10 s"));
         }
     }
 
@@ -108,24 +112,24 @@ pub fn compile_rig(spec: RigSpec) -> Result<(Rig, Vec<String>), String> {
     let mut warnings = Vec::new();
     let mut pieces: Vec<Piece> = Vec::new();
     for (part, parent) in spec.parts.into_iter().zip(parents) {
-        let nom = part.nom;
+        let name = part.name;
         let pivot = match part.pivot {
             Some(p) => p,
             None if parent.is_none() => {
                 [spec.size[0] as f32 / 2.0, spec.size[1] as f32 / 2.0, 0.0]
             }
-            None => return Err(format!("{nom} : \"pivot\" obligatoire avec un parent")),
+            None => return Err(format!("{name}: \"pivot\" is required with a parent")),
         };
         let (grid, colors, warned) = compile_spec(&VoxSpec {
             size: spec.size,
             palette: spec.palette.clone(),
             ops: part.ops,
         })
-        .map_err(|e| format!("{nom} : {e}"))?;
+        .map_err(|e| format!("{name}: {e}"))?;
         rgba = colors;
-        warnings.extend(warned.into_iter().map(|w| format!("{nom} : {w}")));
+        warnings.extend(warned.into_iter().map(|w| format!("{name}: {w}")));
         if grid.bbox().is_none() {
-            return Err(format!("{nom} : morceau vide"));
+            return Err(format!("{name}: empty part"));
         }
         for other in &pieces {
             let shared = grid
@@ -135,7 +139,7 @@ pub fn compile_rig(spec: RigSpec) -> Result<(Rig, Vec<String>), String> {
                 .filter(|&(&a, &b)| a != 0 && b != 0)
                 .count();
             if shared > 0 {
-                warnings.push(format!("{nom} chevauche {} : {shared} voxels", other.nom));
+                warnings.push(format!("{name} overlaps {}: {shared} voxels", other.name));
             }
         }
         for (dst, &src) in assembled.data.iter_mut().zip(&grid.data) {
@@ -144,7 +148,7 @@ pub fn compile_rig(spec: RigSpec) -> Result<(Rig, Vec<String>), String> {
             }
         }
         pieces.push(Piece {
-            nom,
+            name,
             parent,
             pivot,
             grid,
@@ -160,9 +164,9 @@ pub fn compile_rig(spec: RigSpec) -> Result<(Rig, Vec<String>), String> {
     Ok((rig, warnings))
 }
 
-/// Grille rognée à la boîte englobante du morceau, et son coin minimal.
+/// Grid cropped to the part's bounding box, and its minimum corner.
 pub fn crop(piece: &Piece) -> Result<(VoxelGrid, [usize; 3]), String> {
-    let (lo, hi) = piece.grid.bbox().ok_or("morceau vide")?;
+    let (lo, hi) = piece.grid.bbox().ok_or("empty part")?;
     let mut out = VoxelGrid::new(std::array::from_fn(|a| hi[a] - lo[a] + 1))?;
     for z in 0..out.sz {
         for y in 0..out.sy {
@@ -175,21 +179,21 @@ pub fn crop(piece: &Piece) -> Result<(VoxelGrid, [usize; 3]), String> {
     Ok((out, lo))
 }
 
-/// Contenu de rig.json ; les chemins sont des noms de fichiers voisins.
+/// Content of rig.json; paths are names of sibling files.
 pub fn skeleton(rig: &Rig) -> Result<Value, String> {
     let mut parts = Vec::new();
     for piece in &rig.pieces {
-        let (grid, origine) = crop(piece)?;
+        let (grid, origin) = crop(piece)?;
         let parent = piece.parent.map(|i| &rig.pieces[i]);
         let base = parent.map_or([0.0; 3], |p| p.pivot);
         parts.push(json!({
-            "nom": piece.nom,
-            "vox": format!("{}.vox", piece.nom),
-            "parent": parent.map(|p| &p.nom),
+            "name": piece.name,
+            "vox": format!("{}.vox", piece.name),
+            "parent": parent.map(|p| &p.name),
             "pivot": piece.pivot,
             "translation": std::array::from_fn::<f32, 3, _>(|a| piece.pivot[a] - base[a]),
-            "offset": std::array::from_fn::<f32, 3, _>(|a| origine[a] as f32 - piece.pivot[a]),
-            "taille": [grid.sx, grid.sy, grid.sz],
+            "offset": std::array::from_fn::<f32, 3, _>(|a| origin[a] as f32 - piece.pivot[a]),
+            "size": [grid.sx, grid.sy, grid.sz],
         }));
     }
     Ok(json!({ "parts": parts }))
@@ -207,9 +211,9 @@ impl Transform {
         std::array::from_fn(|r| (0..3).map(|c| self.m[r][c] * p[c]).sum::<f32>() + self.t[r])
     }
 
-    /// Rotation en degrés autour de X puis Y puis Z, centrée sur `pivot`.
-    fn around(pivot: [f32; 3], angles: [f32; 3]) -> Self {
-        let [(sx, cx), (sy, cy), (sz, cz)] = angles.map(|a| a.to_radians().sin_cos());
+    /// Rotation in degrees around X then Y then Z, centered on `pivot`.
+    fn around(pivot: [f32; 3], pose: [f32; 3]) -> Self {
+        let [(sx, cx), (sy, cy), (sz, cz)] = pose.map(|a| a.to_radians().sin_cos());
         let m = [
             [cz * cy, cz * sy * sx - sz * cx, cz * sy * cx + sz * sx],
             [sz * cy, sz * sy * sx + cz * cx, sz * sy * cx - cz * sx],
@@ -222,7 +226,7 @@ impl Transform {
         }
     }
 
-    /// `self` appliquée après `local`.
+    /// `self` applied after `local`.
     fn compose(&self, local: &Transform) -> Self {
         let m = std::array::from_fn(|r| {
             std::array::from_fn(|c| (0..3).map(|k| self.m[r][k] * local.m[k][c]).sum())
@@ -234,18 +238,19 @@ impl Transform {
     }
 }
 
-fn world(rig: &Rig, i: usize, angles: &BTreeMap<String, [f32; 3]>) -> Transform {
+fn world(rig: &Rig, i: usize, pose: &Pose) -> Transform {
     let piece = &rig.pieces[i];
-    let angle = angles.get(&piece.nom).copied().unwrap_or_default();
-    let local = Transform::around(piece.pivot, angle);
+    let step = pose.get(&piece.name).copied().unwrap_or_default();
+    let mut local = Transform::around(piece.pivot, step.rot);
+    local.t = std::array::from_fn(|a| local.t[a] + step.pos[a]);
     match piece.parent {
-        Some(p) => world(rig, p, angles).compose(&local),
+        Some(p) => world(rig, p, pose).compose(&local),
         None => local,
     }
 }
 
-/// Angles à l'instant `cycle` (1.0 = un tour complet), amortis à l'approche de chaque pose.
-pub fn sample(rig: &Rig, anim: &Animation, cycle: f32) -> Angles {
+/// Pose at time `cycle` (1.0 = one full loop), eased as it nears each pose.
+pub fn sample(rig: &Rig, anim: &Animation, cycle: f32) -> Pose {
     let keys = anim.poses.len();
     let t = cycle.fract() * keys as f32;
     let ease = t.fract() * t.fract() * (3.0 - 2.0 * t.fract());
@@ -254,28 +259,32 @@ pub fn sample(rig: &Rig, anim: &Animation, cycle: f32) -> Angles {
     rig.pieces
         .iter()
         .map(|piece| {
-            let a = from.get(&piece.nom).copied().unwrap_or_default();
-            let b = to.get(&piece.nom).copied().unwrap_or_default();
-            let mix = std::array::from_fn(|k| a[k] + (b[k] - a[k]) * ease);
-            (piece.nom.clone(), mix)
+            let a = from.get(&piece.name).copied().unwrap_or_default();
+            let b = to.get(&piece.name).copied().unwrap_or_default();
+            let lerp = |a: [f32; 3], b: [f32; 3]| std::array::from_fn(|k| a[k] + (b[k] - a[k]) * ease);
+            let mix = Move {
+                rot: lerp(a.rot, b.rot),
+                pos: lerp(a.pos, b.pos),
+            };
+            (piece.name.clone(), mix)
         })
         .collect()
 }
 
-/// Images d'un cycle et durée d'une image en ms.
-pub fn frames(rig: &Rig, anim: &Animation) -> (Vec<Angles>, u16) {
-    let count = ((anim.duree * FPS).round() as usize).max(anim.poses.len());
+/// Frames of one cycle and the duration of a frame in ms.
+pub fn frames(rig: &Rig, anim: &Animation) -> (Vec<Pose>, u16) {
+    let count = ((anim.duration * FPS).round() as usize).max(anim.poses.len());
     let out = (0..count)
         .map(|i| sample(rig, anim, i as f32 / count as f32))
         .collect();
-    (out, (anim.duree * 1000.0 / count as f32).round() as u16)
+    (out, (anim.duration * 1000.0 / count as f32).round() as u16)
 }
 
-/// Faces visibles de chaque morceau, tournées avec lui autour de son pivot.
-pub fn faces(rig: &Rig, angles: &Angles) -> Vec<Face> {
+/// Visible faces of each part, rotated with it around its pivot.
+pub fn faces(rig: &Rig, pose: &Pose) -> Vec<Face> {
     let mut out = Vec::new();
     for (i, piece) in rig.pieces.iter().enumerate() {
-        let tf = world(rig, i, angles);
+        let tf = world(rig, i, pose);
         let turn = Transform { t: [0.0; 3], ..tf };
         out.extend(grid_faces(&piece.grid).into_iter().map(|f| Face {
             corners: f.corners.map(|c| tf.apply(c)),
@@ -297,12 +306,16 @@ mod tests {
 
     #[test]
     fn swings_a_limb_forward_around_its_pivot_and_rejects_cycles() {
-        let torso = json!({"nom": "torse", "ops": [{"op":"voxel","pos":[0,0,0],"color":"a"}]});
-        let arm = json!({"nom": "bras", "parent": "torse", "pivot": [2.5, 2.5, 2.5],
+        let torso = json!({"name": "torso", "ops": [{"op":"voxel","pos":[0,0,0],"color":"a"}]});
+        let arm = json!({"name": "arm", "parent": "torso", "pivot": [2.5, 2.5, 2.5],
             "ops": [{"op":"box","min":[2,2,1],"max":[2,2,2],"color":"a"}]});
         let (built, _) = rig(json!([torso, arm])).unwrap();
-        let posed = faces(&built, &Angles::from([("bras".into(), [-90.0, 0.0, 0.0])]));
-        // Au-dessus du torse il ne reste que le bras, qui pointe désormais vers -Y.
+        let swing = Move {
+            rot: [-90.0, 0.0, 0.0],
+            pos: [0.0; 3],
+        };
+        let posed = faces(&built, &Pose::from([("arm".into(), swing)]));
+        // Above the torso only the arm remains, now pointing to -Y.
         let front = posed
             .iter()
             .flat_map(|f| f.corners)
@@ -310,20 +323,26 @@ mod tests {
             .fold(f32::MAX, |m, c| m.min(c[1]));
         assert!((front - 1.0).abs() < 1e-3);
 
-        let cycle = json!([{"nom":"a","parent":"a","pivot":[0,0,0],"ops":[]}]);
+        let cycle = json!([{"name":"a","parent":"a","pivot":[0,0,0],"ops":[]}]);
         assert!(rig(cycle).is_err());
 
         let anim = Animation {
             poses: vec!["a".into(), "b".into()],
-            duree: 0.5,
+            duration: 0.5,
         };
         let mut built = built;
         built.poses = BTreeMap::from([
-            ("a".into(), Angles::new()),
-            ("b".into(), Angles::from([("bras".into(), [-90.0, 0.0, 0.0])])),
+            ("a".into(), Pose::new()),
+            ("b".into(), Pose::from([("arm".into(), swing)])),
         ]);
         let (steps, ms) = frames(&built, &anim);
         assert_eq!((steps.len(), ms), (12, 42));
-        assert_eq!(steps[6]["bras"], [-90.0, 0.0, 0.0]);
+        assert_eq!(steps[6]["arm"], swing);
+
+        let lifted: Move = serde_json::from_value(json!({"pos": [0, 0, 2]})).unwrap();
+        let up = faces(&built, &Pose::from([("torso".into(), lifted)]));
+        // The arm, a child of the torso, goes up with it.
+        let top = up.iter().flat_map(|f| f.corners).fold(0.0, |m, c| c[2].max(m));
+        assert_eq!(top, 5.0);
     }
 }

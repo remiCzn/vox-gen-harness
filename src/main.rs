@@ -31,7 +31,7 @@ fn run() -> Result<(), String> {
     }
     if args.len() != 3 && !(args.len() == 5 && args[3] == "--preview") {
         return Err(format!(
-            "Usage: {} <spec.json | -> <output.vox> [--preview <output.png>] (format : --help)",
+            "Usage: {} <spec.json | -> <output.vox> [--preview <output.png>] (format: --help)",
             args[0]
         ));
     }
@@ -40,19 +40,19 @@ fn run() -> Result<(), String> {
         let mut buf = String::new();
         io::stdin()
             .read_to_string(&mut buf)
-            .map_err(|e| format!("Erreur lecture stdin : {e}"))?;
+            .map_err(|e| format!("Cannot read stdin: {e}"))?;
         buf
     } else {
-        fs::read_to_string(&args[1]).map_err(|e| format!("Erreur lecture {} : {e}", args[1]))?
+        fs::read_to_string(&args[1]).map_err(|e| format!("Cannot read {}: {e}", args[1]))?
     };
 
-    let invalid = |e: serde_json::Error| format!("JSON invalide : {e}");
+    let invalid = |e: serde_json::Error| format!("Invalid JSON: {e}");
     let keys = serde_json::from_str::<serde_json::Value>(&raw).map_err(invalid)?;
     let mut rig = None;
     let mut scene = None;
     let (grid, rgba, mut warnings) = if keys.get("tile").is_some() {
         let spec: SceneSpec = serde_json::from_str(&raw).map_err(invalid)?;
-        // Avec "-" le parent est vide : les chemins partent du dossier courant.
+        // With "-" the parent is empty: paths start from the current directory.
         let base = Path::new(&args[1]).parent().unwrap_or(Path::new(""));
         let s = compile_scene(&spec, base)?;
         let out = (s.grid.clone(), s.rgba, Vec::new());
@@ -69,7 +69,7 @@ fn run() -> Result<(), String> {
         compile_spec(&spec)?
     };
     let (bytes, voxel_count) = encode_vox(&grid, &rgba);
-    fs::write(&args[2], &bytes).map_err(|e| format!("Erreur écriture {} : {e}", args[2]))?;
+    fs::write(&args[2], &bytes).map_err(|e| format!("Cannot write {}: {e}", args[2]))?;
 
     let mut report = json!({
         "output": args[2],
@@ -78,7 +78,7 @@ fn run() -> Result<(), String> {
     });
     match grid.bbox() {
         Some((min, max)) => report["bbox"] = json!({ "min": min, "max": max }),
-        None => warnings.push("modèle vide".into()),
+        None => warnings.push("empty model".into()),
     }
     if args.len() == 5 {
         let tile = scene.as_ref().map(|s| s.0);
@@ -87,21 +87,21 @@ fn run() -> Result<(), String> {
     }
     report["warnings"] = json!(warnings);
     if let Some(rig) = rig {
-        // Les morceaux vont dans un dossier du nom de la sortie, sans son extension.
+        // Parts go in a directory named after the output, without its extension.
         let dir = Path::new(&args[2]).with_extension("");
         if dir == Path::new(&args[2]) {
-            return Err("la sortie d'un personnage doit finir par .vox".into());
+            return Err("the output of a character must end with .vox".into());
         }
         let write = |name: String, bytes: &[u8]| {
             let path = dir.join(name);
             fs::write(&path, bytes)
-                .map_err(|e| format!("Erreur écriture {} : {e}", path.display()))
+                .map_err(|e| format!("Cannot write {}: {e}", path.display()))
         };
         fs::create_dir_all(&dir)
-            .map_err(|e| format!("Erreur création {} : {e}", dir.display()))?;
+            .map_err(|e| format!("Cannot create {}: {e}", dir.display()))?;
         for piece in &rig.pieces {
             let (cropped, _) = rig::crop(piece)?;
-            write(format!("{}.vox", piece.nom), &encode_vox(&cropped, &rgba).0)?;
+            write(format!("{}.vox", piece.name), &encode_vox(&cropped, &rgba).0)?;
         }
         write("rig.json".into(), rig::skeleton(&rig)?.to_string().as_bytes())?;
         report["rig"] = json!(dir.join("rig.json"));
@@ -111,9 +111,9 @@ fn run() -> Result<(), String> {
                 path.to_string_lossy().into_owned()
             };
             let mut previews = Vec::new();
-            for (name, angles) in &rig.poses {
+            for (name, pose) in &rig.poses {
                 let path = out(format!("{name}.png"));
-                let (mut images, w, h) = render_posed(&[rig::faces(&rig, angles)], &rgba);
+                let (mut images, w, h) = render_posed(&[rig::faces(&rig, pose)], &rgba);
                 write_image(&path, images.remove(0), w, h)?;
                 previews.push(path);
             }
@@ -122,27 +122,27 @@ fn run() -> Result<(), String> {
             for (name, anim) in &rig.animations {
                 let (steps, delay) = rig::frames(&rig, anim);
                 let apng = out(format!("{name}.anim.png"));
-                let sheet = out(format!("{name}.planche.png"));
+                let sheet = out(format!("{name}.sheet.png"));
                 let faces: Vec<_> = steps.iter().map(|a| rig::faces(&rig, a)).collect();
                 let (images, w, h) = render_posed(&faces, &rgba);
                 render_animation(&images, (w, h), delay, &apng, &sheet)?;
-                animations.push(json!({ "nom": name, "apng": apng, "planche": sheet }));
+                animations.push(json!({ "name": name, "apng": apng, "sheet": sheet }));
             }
             report["animations"] = json!(animations);
         }
     }
     if let Some((_, s)) = scene {
-        report["taille"] = json!(s.taille);
-        report["objets"] = json!(s.objets);
+        report["size"] = json!(s.size);
+        report["objects"] = json!(s.objects);
         if args.len() == 5
             && let Some((frames, delay)) = animate(&s)
         {
             let out = |suffix| Path::new(&args[4]).with_extension(suffix);
-            let (apng, sheet) = (out("anim.png"), out("planche.png"));
+            let (apng, sheet) = (out("anim.png"), out("sheet.png"));
             let (apng, sheet) = (apng.to_string_lossy(), sheet.to_string_lossy());
             let (images, w, h) = render_posed(&frames, &rgba);
             render_animation(&images, (w, h), delay, &apng, &sheet)?;
-            report["animations"] = json!([{ "apng": apng, "planche": sheet }]);
+            report["animations"] = json!([{ "apng": apng, "sheet": sheet }]);
         }
     }
     println!("{report}");

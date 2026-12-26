@@ -62,8 +62,8 @@ pub fn default_thickness() -> i32 {
 #[serde(deny_unknown_fields)]
 pub struct VoxSpec {
     pub size: [usize; 3],
-    pub palette: BTreeMap<String, String>, // BTreeMap = indexation déterministe
-    // Value pour désérialiser op par op et situer l'erreur
+    pub palette: BTreeMap<String, String>, // BTreeMap = deterministic indexing
+    // Value, to deserialize op by op and locate the error
     pub ops: Vec<serde_json::Value>,
 }
 
@@ -71,20 +71,20 @@ pub struct VoxSpec {
 #[serde(deny_unknown_fields)]
 pub struct SceneSpec {
     pub tile: usize,
-    pub objets: Vec<serde_json::Value>,
+    pub objects: Vec<serde_json::Value>,
 }
 
-/// Soit `case`, soit la zone `de`..`a` (bornes incluses).
+/// Either `cell`, or the area `from`..`to` (bounds included).
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Placement {
     pub asset: String,
-    pub case: Option<Vec3>,
-    pub de: Option<Vec3>,
-    pub a: Option<Vec3>,
+    pub cell: Option<Vec3>,
+    pub from: Option<Vec3>,
+    pub to: Option<Vec3>,
     #[serde(default)]
     pub rot: i32,
-    /// Animation jouée dans l'aperçu, lue dans le .json voisin de l'asset.
+    /// Animation played in the preview, read from the .json next to the asset.
     pub anim: Option<String>,
 }
 
@@ -94,27 +94,63 @@ pub struct RigSpec {
     pub size: [usize; 3],
     pub palette: BTreeMap<String, String>,
     pub parts: Vec<Part>,
-    /// Rotations en degrés par morceau, pour l'aperçu seulement.
+    /// Movement of each part, for the preview only.
     #[serde(default)]
-    pub poses: BTreeMap<String, BTreeMap<String, [f32; 3]>>,
+    pub poses: BTreeMap<String, BTreeMap<String, Move>>,
     #[serde(default)]
     pub animations: BTreeMap<String, Animation>,
 }
 
-/// Poses enchaînées en boucle, pour l'aperçu seulement.
+/// Poses played in a loop, for the preview only.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Animation {
     pub poses: Vec<String>,
-    /// Durée d'un cycle en secondes.
-    pub duree: f32,
+    /// Duration of one cycle in seconds.
+    pub duration: f32,
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Part {
-    pub nom: String,
+    pub name: String,
     pub parent: Option<String>,
     pub pivot: Option<[f32; 3]>,
     pub ops: Vec<serde_json::Value>,
+}
+
+/// Rotation in degrees around the pivot, then translation in voxels.
+#[derive(Deserialize, Clone, Copy, Default, PartialEq, Debug)]
+#[serde(from = "RawMove")]
+pub struct Move {
+    pub rot: [f32; 3],
+    pub pos: [f32; 3],
+}
+
+#[derive(Deserialize)]
+#[serde(
+    untagged,
+    expecting = "expected [rx,ry,rz] or {\"rot\":[rx,ry,rz], \"pos\":[x,y,z]}"
+)]
+enum RawMove {
+    Rot([f32; 3]),
+    Full(FullMove),
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FullMove {
+    #[serde(default)]
+    rot: [f32; 3],
+    #[serde(default)]
+    pos: [f32; 3],
+}
+
+impl From<RawMove> for Move {
+    fn from(raw: RawMove) -> Self {
+        match raw {
+            RawMove::Rot(rot) => Move { rot, pos: [0.0; 3] },
+            RawMove::Full(FullMove { rot, pos }) => Move { rot, pos },
+        }
+    }
 }

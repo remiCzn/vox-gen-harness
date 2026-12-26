@@ -59,15 +59,15 @@ pub struct Model {
     pub rgba: Vec<[u8; 4]>,
 }
 
-/// Lit un .vox à un seul modèle ; les chunks de scène et de matériaux sont ignorés.
+/// Reads a single-model .vox; scene and material chunks are ignored.
 pub fn decode_vox(bytes: &[u8]) -> Result<Model, String> {
     if !bytes.starts_with(b"VOX ") || bytes.get(8..12) != Some(b"MAIN") {
-        return Err("ce n'est pas un fichier .vox".into());
+        return Err("not a .vox file".into());
     }
     let u32_at = |b: &[u8], i: usize| {
         b.get(i..i + 4)
             .map(|s| u32::from_le_bytes([s[0], s[1], s[2], s[3]]) as usize)
-            .ok_or("fichier .vox tronqué")
+            .ok_or("truncated .vox file")
     };
 
     let (mut size, mut voxels, mut rgba) = (None, None, None);
@@ -76,29 +76,29 @@ pub fn decode_vox(bytes: &[u8]) -> Result<Model, String> {
         let len = u32_at(bytes, at + 4)?;
         let data = bytes
             .get(at + 12..at + 12 + len)
-            .ok_or("fichier .vox tronqué")?;
+            .ok_or("truncated .vox file")?;
         match &bytes[at..at + 4] {
             b"SIZE" if size.is_some() => {
-                return Err("fichier .vox à plusieurs modèles non géré".into());
+                return Err(".vox files with several models are not supported".into());
             }
             b"SIZE" => size = Some([u32_at(data, 0)?, u32_at(data, 4)?, u32_at(data, 8)?]),
-            b"XYZI" => voxels = Some(data.get(4..).ok_or("chunk XYZI tronqué")?.as_chunks().0),
+            b"XYZI" => voxels = Some(data.get(4..).ok_or("truncated XYZI chunk")?.as_chunks().0),
             b"RGBA" => rgba = Some(data.as_chunks().0),
             _ => {}
         }
         at += 12 + len + u32_at(bytes, at + 8)?;
     }
 
-    let size = size.ok_or("chunk SIZE absent")?;
-    let voxels: Vec<[u8; 4]> = voxels.ok_or("chunk XYZI absent")?.to_vec();
-    let rgba: Vec<[u8; 4]> = rgba.ok_or("chunk RGBA absent (palette par défaut non gérée)")?.to_vec();
+    let size = size.ok_or("missing SIZE chunk")?;
+    let voxels: Vec<[u8; 4]> = voxels.ok_or("missing XYZI chunk")?.to_vec();
+    let rgba: Vec<[u8; 4]> = rgba.ok_or("missing RGBA chunk (default palette not supported)")?.to_vec();
     if size.iter().any(|s| !(1..=256).contains(s))
         || rgba.len() != 256
         || voxels
             .iter()
             .any(|v| v[3] == 0 || (0..3).any(|a| v[a] as usize >= size[a]))
     {
-        return Err("fichier .vox incohérent".into());
+        return Err("inconsistent .vox file".into());
     }
     Ok(Model { size, voxels, rgba })
 }

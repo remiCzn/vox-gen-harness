@@ -9,7 +9,7 @@ use serde::Deserialize;
 pub fn parse_hex(hex: &str) -> Result<[u8; 4], String> {
     let clean = hex.trim_start_matches('#');
     if (clean.len() != 6 && clean.len() != 8) || !clean.bytes().all(|b| b.is_ascii_hexdigit()) {
-        return Err(format!("Couleur hex invalide : {hex}"));
+        return Err(format!("Invalid hex color: {hex}"));
     }
     let byte = |i| u8::from_str_radix(&clean[i..i + 2], 16).map_err(|e| e.to_string());
     let r = byte(0)?;
@@ -21,7 +21,7 @@ pub fn parse_hex(hex: &str) -> Result<[u8; 4], String> {
 
 pub type Compiled = (VoxelGrid, [u8; 1024], Vec<String>);
 
-/// Étendue des voxels visés par l'op, avant découpe par la grille.
+/// Range of voxels targeted by the op, before the grid clips it.
 fn extent(op: &VoxOp) -> Option<(Vec3, Vec3)> {
     match *op {
         VoxOp::Box { min, max, .. }
@@ -51,7 +51,7 @@ fn extent(op: &VoxOp) -> Option<(Vec3, Vec3)> {
 
 pub fn compile_spec(spec: &VoxSpec) -> Result<Compiled, String> {
     if spec.palette.len() > 255 {
-        return Err("La palette .vox ne peut pas dépasser 255 couleurs.".into());
+        return Err("A .vox palette cannot exceed 255 colors.".into());
     }
 
     let mut grid = VoxelGrid::new(spec.size)?;
@@ -69,29 +69,29 @@ pub fn compile_spec(spec: &VoxSpec) -> Result<Compiled, String> {
         color_to_idx
             .get(name)
             .copied()
-            .ok_or_else(|| format!("Couleur inconnue dans la palette : \"{name}\""))
+            .ok_or_else(|| format!("Unknown palette color: \"{name}\""))
     };
 
     let mut warnings = Vec::new();
     for (i, raw) in spec.ops.iter().enumerate() {
-        let fail = |e: String| format!("op #{i} {raw} : {e}");
+        let fail = |e: String| format!("op #{i} {raw}: {e}");
         let op = VoxOp::deserialize(raw).map_err(|e| fail(e.to_string()))?;
         let resolve = |name: &str| resolve(name).map_err(fail);
 
         if let VoxOp::HollowBox { thickness, .. } = op
             && thickness < 1
         {
-            return Err(fail("thickness doit être >= 1".into()));
+            return Err(fail("thickness must be >= 1".into()));
         }
         if let VoxOp::Cylinder { radius, .. } | VoxOp::Sphere { radius, .. } = op
             && radius < 0.0
         {
-            return Err(fail("radius doit être >= 0".into()));
+            return Err(fail("radius must be >= 0".into()));
         }
         if let Some((lo, hi)) = extent(&op) {
             let size = [grid.sx, grid.sy, grid.sz];
             if (0..3).any(|a| lo[a] < 0 || hi[a] >= size[a] as i32) {
-                warnings.push(format!("op #{i} dépasse la grille (découpée) : {raw}"));
+                warnings.push(format!("op #{i} goes outside the grid (clipped): {raw}"));
             }
         }
 

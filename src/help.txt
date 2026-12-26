@@ -1,107 +1,123 @@
-vox-gen-harness : génère un fichier MagicaVoxel .vox depuis une description JSON.
+vox-gen-harness: generates a MagicaVoxel .vox file from a JSON description.
 
 USAGE
-  vox-gen-harness <spec.json | -> <sortie.vox> [--preview <sortie.png>]
-  "-" lit le JSON sur stdin.
+  vox-gen-harness <spec.json | -> <output.vox> [--preview <output.png>]
+  "-" reads the JSON from stdin.
 
 FORMAT
   {
-    "size": [sx, sy, sz],                  // 1..=256 par axe
-    "palette": { "nom": "#rrggbb", ... },  // 255 max ; index = ordre alphabétique des noms
-    "ops": [ ... ]                         // appliquées dans l'ordre, la dernière écrase
+    "size": [sx, sy, sz],                  // 1..=256 per axis
+    "palette": { "name": "#rrggbb", ... }, // 255 max; index = alphabetical order of names
+    "ops": [ ... ]                         // applied in order, the last one wins
   }
 
-OPS  (coordonnées entières, bornes min/max INCLUSES)
-  {"op":"box",        "min":[x,y,z], "max":[x,y,z], "color":"nom"}
-  {"op":"hollow_box", "min":[x,y,z], "max":[x,y,z], "color":"nom", "thickness":1}
-  {"op":"cylinder",   "center":[x,y], "z_min":0, "z_max":5, "radius":3.5, "color":"nom"}
-                      // vertical (axe Z), z_min/z_max inclus
-  {"op":"sphere",     "center":[x,y,z], "radius":3.5, "color":"nom"}
-  {"op":"subtract",   "min":[x,y,z], "max":[x,y,z]}          // efface
-  {"op":"voxel",      "pos":[x,y,z], "color":"nom"}
-  {"op":"mirror",     "axis":"x"}   // axis : x, y ou z
+OPS  (integer coordinates, min/max bounds INCLUDED)
+  {"op":"box",        "min":[x,y,z], "max":[x,y,z], "color":"name"}
+  {"op":"hollow_box", "min":[x,y,z], "max":[x,y,z], "color":"name", "thickness":1}
+  {"op":"cylinder",   "center":[x,y], "z_min":0, "z_max":5, "radius":3.5, "color":"name"}
+                      // vertical (Z axis), z_min/z_max included
+  {"op":"sphere",     "center":[x,y,z], "radius":3.5, "color":"name"}
+  {"op":"subtract",   "min":[x,y,z], "max":[x,y,z]}          // erases
+  {"op":"voxel",      "pos":[x,y,z], "color":"name"}
+  {"op":"mirror",     "axis":"x"}   // axis: x, y or z
 
-CYLINDRE ET SPHÈRE
-  center et radius peuvent être décimaux. Le centre du voxel (x,y,z) est au point (x,y,z) ;
-  il est rempli si sa distance au centre (à l'axe pour le cylindre) est <= radius.
-  Largeur impaire : centre entier (center 4, radius 3 -> voxels 1 à 7).
-  Largeur paire : centre en .5 (center 7.5, radius 4 -> voxels 4 à 11).
+CYLINDER AND SPHERE
+  center and radius may be decimal. The center of voxel (x,y,z) is at point (x,y,z); it is
+  filled if its distance to the center (to the axis for a cylinder) is <= radius.
+  Odd width: integer center (center 4, radius 3 -> voxels 1 to 7).
+  Even width: center at .5 (center 7.5, radius 4 -> voxels 4 to 11).
 
 MIRROR
-  Recopie tout ce qui est déjà dessiné de l'autre côté du centre de la grille :
-  x -> sx-1-x (de même y -> sy-1-y, z -> sz-1-z). Seuls les voxels vides sont remplis,
-  rien n'est effacé ni écrasé. Les ops placées après ne sont pas recopiées :
-  dessiner un côté, puis mirror, puis les détails asymétriques.
+  Copies everything already drawn to the other side of the grid center:
+  x -> sx-1-x (likewise y -> sy-1-y, z -> sz-1-z). Only empty voxels are filled, nothing is
+  erased or overwritten. Ops placed afterwards are not copied:
+  draw one side, then mirror, then the asymmetric details.
 
-REPÈRE
-  Z vers le haut. L'avant du modèle est -Y ; +X est à droite quand on le regarde de face.
+AXES
+  Z is up. The front of the model is -Y; +X is on the right when you face it.
 
-APERÇU (--preview) : 4 vues isométriques
-  haut gauche : avant (-Y) + côté +X     haut droite : côté +X + arrière (+Y)
-  bas gauche  : arrière (+Y) + côté -X   bas droite  : côté -X + avant (-Y)
-  Dans chaque vue, la première face citée est à gauche.
+PREVIEW (--preview): 4 isometric views
+  top left:     front (-Y) + side +X     top right:    side +X + back (+Y)
+  bottom left:  back (+Y) + side -X      bottom right: side -X + front (-Y)
+  In each view, the first face named is on the left.
 
-SCÈNE (un JSON avec "tile" : des .vox posés sur une grille de cases)
-  {"tile": 16,                     // côté d'une case en voxels, obligatoire
-   "objets": [
-     {"asset":"herbe.vox",  "de":[0,0,0], "a":[5,4,0]},   // remplit une zone, bornes incluses
-     {"asset":"chevalier.vox", "case":[2,1,1], "rot":90}  // un objet
+SCENE (a JSON with "tile": .vox files placed on a grid of cells)
+  {"tile": 16,                     // cell width in voxels, required
+   "objects": [
+     {"asset":"grass.vox",  "from":[0,0,0], "to":[5,4,0]},  // fills an area, bounds included
+     {"asset":"knight.vox", "cell":[2,1,1], "rot":90}       // one object
    ]}
-  "anim":"marche" sur un objet fait jouer cette animation, lue dans le .json de même nom que
-  l'asset (un personnage à "parts"). --preview ajoute alors <p>.anim.png et <p>.planche.png.
-  La boucle dure autant que l'animation la plus longue ; les autres sont ajustées pour y
-  tenir un nombre entier de fois. Les personnages animent sur place, à 12 images/s.
-  "asset" est relatif au dossier du JSON. Les cases sont [x, y, niveau], à partir de 0.
-  "case" est le coin minimal de l'objet : un asset 16x16x32 occupe sa case et celle du dessus.
-  "rot" : 0, 90, 180, 270, antihoraire vu du dessus ; l'avant passe de -Y à +X, +Y, -X.
-  La taille de la scène est déduite des placements.
-  REFUSÉ : asset dont le "size" n'est pas multiple de tile sur les 3 axes, deux objets sur
-  une même case, case négative, scène de plus de 256 voxels par axe, zone qui n'est pas un
-  multiple de l'emprise de l'asset.
-  L'échelle du contenu (taille d'une porte, d'un personnage) n'est pas vérifiée : regarder
-  l'aperçu. Sous les 4 vues, une vue de dessus quadrillée par case (+X à droite, +Y en haut,
-  case [0,0] en bas à gauche, niveaux bas plus sombres).
-  La sortie ajoute "taille" (en cases) et "objets" : [{"index","asset","cases"}].
+  "anim":"walk" on an object plays that animation, read from the .json with the same name as
+  the asset (a character with "parts"). --preview then adds <p>.anim.png and <p>.sheet.png.
+  The loop lasts as long as the longest animation; the others are adjusted to fit a whole
+  number of times. Characters animate in place, at 12 fps.
+  "asset" is relative to the directory of the JSON.
+  Floor: an asset must fill a multiple of tile in height too. For a thin floor, keep
+  "size" [16,16,16] and draw only layer z=15. Cells are [x, y, level], starting at 0.
+  "cell" is the minimum corner of the object: a 16x16x32 asset takes its cell and the one above.
+  "rot": 0, 90, 180, 270, counterclockwise seen from above; the front goes from -Y to +X, +Y, -X.
+  The scene size is deduced from the placements.
+  REFUSED: an asset whose "size" is not a multiple of tile on all 3 axes, two objects on the
+  same cell, a negative cell, a scene over 256 voxels per axis, an area that is not a
+  multiple of the asset footprint.
+  The scale of the content (size of a door, of a character) is not checked: look at the
+  preview. Below the 4 views, a top view with one grid line per cell (+X right, +Y up,
+  cell [0,0] bottom left, lower levels darker).
+  The output adds "size" (in cells) and "objects": [{"index","asset","cells"}].
 
-PERSONNAGE ANIMABLE (un JSON avec "parts" : morceaux séparés et squelette)
+ANIMATABLE CHARACTER (a JSON with "parts": separate parts and a skeleton)
   {"size":[16,16,32], "palette":{...},
    "parts":[
-     {"nom":"torse", "ops":[...]},
-     {"nom":"bras_g", "parent":"torse", "pivot":[13,9,19], "ops":[...]}
+     {"name":"torso", "ops":[...]},
+     {"name":"arm_l", "parent":"torso", "pivot":[13,9,19], "ops":[...]}
    ],
-   "poses":{"salut":{"bras_g":[-90,0,0]}, "repos":{}},  // facultatif, aperçu seulement
-   "animations":{"coucou":{"poses":["repos","salut"], "duree":0.8}}}
-  Tous les morceaux sont dessinés dans le même repère (celui de "size") avec les ops
-  habituelles. "pivot" est l'articulation, en coordonnées de COINS de voxel (le voxel x
-  va de x à x+1 ; décimales permises), obligatoire avec un parent, sinon le milieu du sol.
-  Noms : lettres, chiffres, _ et -. "_g" / "_d" = gauche / droite du personnage (+X / -X).
-  Poses : degrés autour de X puis Y puis Z (règle de la main droite), héritées par les
-  enfants. Un X négatif lève vers l'avant un membre qui pend.
+   "poses":{"wave":{"arm_l":[-90,0,0]}, "rest":{}},      // optional, preview only
+   "animations":{"hello":{"poses":["rest","wave"], "duration":0.8}}}
+  All parts are drawn in the same space (that of "size") with the usual ops. "pivot" is the
+  joint, in voxel CORNER coordinates (voxel x spans x to x+1; decimals allowed), required
+  with a parent, otherwise the middle of the floor.
+  Names: letters, digits, _ and -. "_l" / "_r" = the character's left / right (+X / -X).
+  POSES: for each part, either [rx,ry,rz] (rotation only), or
+  {"rot":[rx,ry,rz], "pos":[x,y,z]} (both optional).
+    rot: degrees around the pivot, X then Y then Z. pos: translation in voxels, decimals
+         allowed, -Y = forward, +Z = up.
+  Children follow their parent (rot and pos). A part absent from a pose is at rest.
+  ROTATION DIRECTIONS (character seen from the front, front = -Y):
+    X  negative: a hanging limb (arm, leg) rises forward
+       positive: what points up (torso, head) leans forward; what points forward
+                 (a blade held straight ahead) goes down
+    Y  positive: a hanging limb moves toward -X (spreads a right arm; negative spreads a
+                 left arm); what points up leans toward +X
+    Z  positive: turns the face toward +X (the character's left)
+  A swinging leg raises the foot by about length x (1 - cos angle): lower the root by as
+  much ("pos":[0,0,-1.3] for 10 voxels at 30 degrees) to stay on the ground.
 
-  Écrit <sortie>.vox (personnage assemblé, pour les scènes) et le dossier <sortie>/ :
-  un .vox rogné par morceau, et rig.json :
-    {"parts":[{"nom","vox","parent","pivot","translation","offset","taille"}]}
-      translation : pivot du morceau par rapport au pivot du parent (ou à l'origine)
-      offset      : coin minimal du .vox du morceau par rapport à son pivot
-  Ces vecteurs sont en voxels, Z vers le haut. Vers Bevy (Y vers le haut) : (x,y,z) ->
-  (x, z, -y), pour les positions comme pour les axes de rotation.
-  --preview <p.png> ajoute une image <p>.<pose>.png par pose, chaque morceau étant tourné
-  autour de son pivot comme dans un moteur 3D.
-  Animations : les poses citées sont enchaînées en boucle (la dernière revient à la
-  première), amorties à chaque pose, à 24 images/s ; "duree" = un cycle, de 0.1 à 10 s. --preview
-  ajoute <p>.<nom>.anim.png (PNG animé) et <p>.<nom>.planche.png (8 images au plus, de
-  gauche à droite puis de haut en bas). Une IA ne voit que la 1re image d'un APNG :
-  lire la planche.
+  Writes <output>.vox (assembled character, for scenes) and the directory <output>/:
+  one cropped .vox per part, and rig.json:
+    {"parts":[{"name","vox","parent","pivot","translation","offset","size"}]}
+      translation: pivot of the part relative to the parent's pivot (or to the origin)
+      offset:      minimum corner of the part's .vox relative to its pivot
+  These vectors are in voxels, Z up. To Bevy (Y up): (x,y,z) -> (x, z, -y), for positions
+  as for rotation axes.
+  --preview <p.png> adds one image <p>.<pose>.png per pose, each part rotated around its
+  pivot as in a 3D engine.
+  ANIMATIONS: always looping, no "play once" mode. The listed poses are chained (the last
+  one returns to the first) at equal intervals; repeat a pose to hold it. They are eased at
+  each pose, at 24 fps; "duration" = one cycle, 0.1 to 10 s. --preview adds
+  <p>.<name>.anim.png (animated PNG) and <p>.<name>.sheet.png (8 frames at most, left to
+  right then top to bottom). An AI only sees the 1st frame of an APNG: read the sheet.
 
-SORTIE
-  stdout : {"output","bytes","voxels","bbox":{"min","max"},"warnings":[...],"preview"}
-  Lire "warnings" : op découpée par la grille, modèle vide.
-  Erreur : message sur stderr, code de sortie 1.
+OUTPUT
+  stdout: {"output","bytes","voxels","bbox":{"min","max"},"warnings":[...],"preview"}
+  Also: "rig" (path of rig.json), "poses" (images per pose), "animations"
+  ([{"name","apng","sheet"}] for a character, [{"apng","sheet"}] for a scene).
+  Read "warnings": op clipped by the grid, empty model.
+  Error: message on stderr, exit code 1.
 
-EXEMPLE
+EXAMPLE
   {"size":[9,9,8],
-   "palette":{"mur":"#d8c8a0","porte":"#6b3a1e"},
+   "palette":{"wall":"#d8c8a0","door":"#6b3a1e"},
    "ops":[
-     {"op":"hollow_box","min":[0,0,0],"max":[8,8,6],"color":"mur"},
-     {"op":"box","min":[3,0,1],"max":[5,0,4],"color":"porte"}
+     {"op":"hollow_box","min":[0,0,0],"max":[8,8,6],"color":"wall"},
+     {"op":"box","min":[3,0,1],"max":[5,0,4],"color":"door"}
    ]}

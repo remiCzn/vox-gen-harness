@@ -1,8 +1,8 @@
-// --- Grille 3D ---
+// --- 3D grid ---
 
 use crate::types::{Axis, Vec3};
 
-// Borne les boucles à la grille : des coordonnées énormes ne doivent pas bloquer.
+// Clamp loops to the grid: huge coordinates must not hang.
 fn clip(lo: i32, hi: i32, size: usize) -> std::ops::RangeInclusive<i32> {
     lo.max(0)..=hi.min(size as i32 - 1)
 }
@@ -19,7 +19,7 @@ impl VoxelGrid {
     pub fn new([sx, sy, sz]: [usize; 3]) -> Result<Self, String> {
         if !(1..=256).contains(&sx) || !(1..=256).contains(&sy) || !(1..=256).contains(&sz) {
             return Err(format!(
-                "Taille invalide [{sx}, {sy}, {sz}] (1..=256 par axe)"
+                "Invalid size [{sx}, {sy}, {sz}] (1..=256 per axis)"
             ));
         }
         Ok(Self {
@@ -125,7 +125,7 @@ impl VoxelGrid {
         }
     }
 
-    /// Boîte englobante des voxels remplis, `None` si le modèle est vide.
+    /// Bounding box of the filled voxels, `None` if the model is empty.
     pub fn bbox(&self) -> Option<([usize; 3], [usize; 3])> {
         let mut bbox: Option<([usize; 3], [usize; 3])> = None;
         for (i, _) in self.data.iter().enumerate().filter(|&(_, &v)| v != 0) {

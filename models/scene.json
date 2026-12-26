@@ -1,14 +1,14 @@
 {
  "tile": 16,
- "objets": [
+ "objects": [
   {
    "asset": "herbe.vox",
-   "de": [
+   "from": [
     0,
     0,
     0
    ],
-   "a": [
+   "to": [
     5,
     4,
     0
@@ -16,12 +16,12 @@
   },
   {
    "asset": "mur_chateau.vox",
-   "de": [
+   "from": [
     0,
     4,
     1
    ],
-   "a": [
+   "to": [
     5,
     4,
     2
@@ -29,7 +29,7 @@
   },
   {
    "asset": "chevalier.vox",
-   "case": [
+   "cell": [
     1,
     2,
     1
@@ -39,7 +39,7 @@
   },
   {
    "asset": "chevalier.vox",
-   "case": [
+   "cell": [
     2,
     2,
     1
@@ -49,7 +49,7 @@
   },
   {
    "asset": "chevalier.vox",
-   "case": [
+   "cell": [
     4,
     3,
     1
@@ -59,7 +59,7 @@
   },
   {
    "asset": "chevalier.vox",
-   "case": [
+   "cell": [
     2,
     0,
     1
@@ -69,7 +69,7 @@
   },
   {
    "asset": "chevalier.vox",
-   "case": [
+   "cell": [
     4,
     0,
     1
@@ -79,7 +79,7 @@
   },
   {
    "asset": "cosmonaute.vox",
-   "case": [
+   "cell": [
     4,
     1,
     1
@@ -88,7 +88,7 @@
   },
   {
    "asset": "buisson.vox",
-   "case": [
+   "cell": [
     0,
     3,
     1
@@ -97,7 +97,7 @@
   },
   {
    "asset": "buisson.vox",
-   "case": [
+   "cell": [
     5,
     3,
     1
@@ -106,7 +106,7 @@
   },
   {
    "asset": "buisson.vox",
-   "case": [
+   "cell": [
     0,
     0,
     1

@@ -1,4 +1,4 @@
-// --- Aperçu PNG isométrique ---
+// --- Isometric PNG preview ---
 
 use std::{fs, io};
 
@@ -59,8 +59,8 @@ pub fn fill_quad(
     fill_triangle(buf, w, h, p0, p2, p3, col);
 }
 
-/// La grille telle que vue par la caméra `view` (0..4). Le dessin montre les faces
-/// locales +y à gauche et +x à droite, d'où un changement d'axes à déterminant -1.
+/// The grid as seen by camera `view` (0..4). The drawing shows the local +y faces on
+/// the left and +x on the right, hence an axis change with determinant -1.
 fn view_grid(grid: &VoxelGrid, view: usize) -> Result<VoxelGrid, String> {
     let (sx, sy) = (grid.sx, grid.sy);
     let (w, d) = if view % 2 == 0 { (sx, sy) } else { (sy, sx) };
@@ -83,11 +83,11 @@ fn view_grid(grid: &VoxelGrid, view: usize) -> Result<VoxelGrid, String> {
 }
 
 fn draw_view(grid: &VoxelGrid, rgba: &[u8; 1024]) -> (Vec<u8>, i32, i32) {
-    // Auto-scale pour viser ~512px sur le plus grand côté
+    // Auto-scale towards ~512px on the longest side
     let max_span = (grid.sx + grid.sy).max(grid.sz * 2).max(1) as i32;
-    let hw = (480 / max_span).clamp(4, 24); // demi-largeur d'un voxel
-    let hh = (hw / 2).max(2); // demi-hauteur isométrique
-    let vh = hw; // hauteur verticale (Z)
+    let hw = (480 / max_span).clamp(4, 24); // half-width of a voxel
+    let hh = (hw / 2).max(2); // isometric half-height
+    let vh = hw; // vertical height (Z)
     let pad = 16;
 
     let w = (grid.sx + grid.sy) as i32 * hw + pad * 2;
@@ -102,13 +102,13 @@ fn draw_view(grid: &VoxelGrid, rgba: &[u8; 1024]) -> (Vec<u8>, i32, i32) {
         )
     };
 
-    // Fond neutre sombre (#1e1e24)
+    // Neutral dark background (#1e1e24)
     let mut buf = vec![0u8; (w * h * 4) as usize];
     for px in buf.chunks_exact_mut(4) {
         px.copy_from_slice(&BACKGROUND);
     }
 
-    // Parcours arrière -> avant (algorithme du peintre exact en isométrique)
+    // Back to front (the painter's algorithm is exact in isometric)
     for z in 0..grid.sz {
         for y in 0..grid.sy {
             for x in 0..grid.sx {
@@ -116,7 +116,7 @@ fn draw_view(grid: &VoxelGrid, rgba: &[u8; 1024]) -> (Vec<u8>, i32, i32) {
                 if c == 0 {
                     continue;
                 }
-                // Culling simple : ignore les voxels totalement masqués devant
+                // Simple culling: skip voxels fully hidden from the front
                 if x + 1 < grid.sx
                     && y + 1 < grid.sy
                     && z + 1 < grid.sz
@@ -178,7 +178,7 @@ fn draw_view(grid: &VoxelGrid, rgba: &[u8; 1024]) -> (Vec<u8>, i32, i32) {
 
 const BACKGROUND: [u8; 4] = [30, 30, 36, 255];
 
-/// Vue de dessus (+X à droite, +Y en haut) quadrillée tous les `tile` voxels, plus sombre en bas.
+/// Top view (+X right, +Y up) with a grid line every `tile` voxels, darker when lower.
 fn draw_top(grid: &VoxelGrid, rgba: &[u8; 1024], tile: usize, width: usize) -> (Vec<u8>, usize) {
     let s = ((width - 32) / grid.sx).min(768 / grid.sy).clamp(1, 16);
     let (left, pad) = ((width - grid.sx * s) / 2, 16);
@@ -217,13 +217,13 @@ fn draw_top(grid: &VoxelGrid, rgba: &[u8; 1024], tile: usize, width: usize) -> (
     (buf, height)
 }
 
-/// Les quatre vues en mosaïque, plus la vue de dessus quadrillée pour une scène.
+/// The four views tiled, plus the gridded top view for a scene.
 fn compose(
     grid: &VoxelGrid,
     rgba: &[u8; 1024],
     tile: Option<usize>,
 ) -> Result<(Vec<u8>, usize, usize), String> {
-    // Mosaïque 2x2 ; les quatre vues ont la même taille.
+    // 2x2 tiling; the four views have the same size.
     let mut buf = Vec::new();
     let (mut w, mut h) = (0, 0);
     for row in [[0, 1], [2, 3]] {
@@ -245,7 +245,7 @@ fn compose(
     Ok((buf, w, h))
 }
 
-/// Une image, ou un APNG en boucle s'il y en a plusieurs.
+/// One image, or a looping APNG if there are several.
 fn write_png(
     path: &str,
     w: usize,
@@ -253,8 +253,8 @@ fn write_png(
     frames: &[Vec<u8>],
     delay_ms: u16,
 ) -> Result<(), String> {
-    let fail = |e: png::EncodingError| format!("Erreur écriture PNG {path} : {e}");
-    let file = fs::File::create(path).map_err(|e| format!("Erreur création PNG {path} : {e}"))?;
+    let fail = |e: png::EncodingError| format!("Cannot write PNG {path}: {e}");
+    let file = fs::File::create(path).map_err(|e| format!("Cannot create PNG {path}: {e}"))?;
     let mut encoder = png::Encoder::new(io::BufWriter::new(file), w as u32, h as u32);
     encoder.set_color(png::ColorType::Rgba);
     encoder.set_depth(png::BitDepth::Eight);
@@ -283,7 +283,7 @@ pub fn render_preview_png(
     write_png(path, w, h, &[buf], 0)
 }
 
-/// Une face de voxel dans le repère du personnage, à une orientation quelconque.
+/// A voxel face in model space, at any orientation.
 #[derive(Clone)]
 pub struct Face {
     pub corners: [[f32; 3]; 4],
@@ -291,7 +291,7 @@ pub struct Face {
     pub color: u8,
 }
 
-/// Faces de la grille qui ne touchent pas un autre voxel.
+/// Faces of the grid that do not touch another voxel.
 pub fn grid_faces(grid: &VoxelGrid) -> Vec<Face> {
     let mut out = Vec::new();
     let size = [grid.sx, grid.sy, grid.sz];
@@ -331,7 +331,7 @@ pub fn grid_faces(grid: &VoxelGrid) -> Vec<Face> {
     out
 }
 
-/// Rastérise un triangle (x, y écran, profondeur) ; le plus proche l'emporte.
+/// Rasterizes a triangle (screen x, y, depth); the closest one wins.
 fn raster(buf: &mut [u8], depth: &mut [f32], w: usize, p: [[f32; 3]; 3], col: [u8; 4]) {
     let edge = |a: [f32; 3], b: [f32; 3], x: f32, y: f32| {
         (b[0] - a[0]) * (y - a[1]) - (b[1] - a[1]) * (x - a[0])
@@ -363,7 +363,7 @@ fn raster(buf: &mut [u8], depth: &mut [f32], w: usize, p: [[f32; 3]; 3], col: [u
     }
 }
 
-/// Les quatre vues de géométries orientées librement, à cadrage commun, lissées en 2x2.
+/// The four views of freely oriented geometry, with a shared framing and 2x2 smoothing.
 pub fn render_posed(frames: &[Vec<Face>], rgba: &[u8; 1024]) -> (Vec<Vec<u8>>, usize, usize) {
     let mut min = [f32::MAX; 3];
     let mut max = [f32::MIN; 3];
@@ -384,7 +384,7 @@ pub fn render_posed(frames: &[Vec<Face>], rgba: &[u8; 1024]) -> (Vec<Vec<u8>>, u
         .map(|faces| {
             let mut out = vec![0; vw * 2 * vh * 2 * 4];
             for view in 0..4 {
-                // Mêmes changements d'axes que `view_grid`, en continu.
+                // Same axis changes as `view_grid`, in continuous space.
                 let turn = |[x, y, z]: [f32; 3]| match view {
                     0 => [x, -y, z],
                     1 => [y, x, z],
@@ -439,7 +439,7 @@ pub fn render_posed(frames: &[Vec<Face>], rgba: &[u8; 1024]) -> (Vec<Vec<u8>>, u
     (images, vw * 2, vh * 2)
 }
 
-/// APNG animé, et planche d'au plus 8 images réparties sur le cycle, 4 par ligne.
+/// Animated APNG, and a sheet of at most 8 frames spread over the cycle, 4 per row.
 pub fn render_animation(
     frames: &[Vec<u8>],
     (w, h): (usize, usize),
@@ -452,7 +452,7 @@ pub fn render_animation(
     let shown = frames.len().min(8);
     let cols = shown.min(4);
     let (sw, sh) = (w * cols, h * shown.div_ceil(cols));
-    // Les séparations claires distinguent les images voisines.
+    // Light separators tell neighbouring frames apart.
     let mut buf = BACKGROUND.repeat(sw * sh);
     for n in 0..shown {
         let frame = &frames[n * frames.len() / shown];
