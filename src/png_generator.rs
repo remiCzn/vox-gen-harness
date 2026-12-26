@@ -217,12 +217,12 @@ fn draw_top(grid: &VoxelGrid, rgba: &[u8; 1024], tile: usize, width: usize) -> (
     (buf, height)
 }
 
-pub fn render_preview_png(
+/// Les quatre vues en mosaïque, plus la vue de dessus quadrillée pour une scène.
+fn compose(
     grid: &VoxelGrid,
     rgba: &[u8; 1024],
-    path: &str,
     tile: Option<usize>,
-) -> Result<(), String> {
+) -> Result<(Vec<u8>, usize, usize), String> {
     // Mosaïque 2x2 ; les quatre vues ont la même taille.
     let mut buf = Vec::new();
     let (mut w, mut h) = (0, 0);
@@ -234,24 +234,238 @@ pub fn render_preview_png(
             buf.extend_from_slice(l);
             buf.extend_from_slice(r);
         }
-        w = vw * 2;
-        h += vh;
+        w = vw as usize * 2;
+        h += vh as usize;
     }
     if let Some(tile) = tile {
-        let (top, th) = draw_top(grid, rgba, tile, w as usize);
+        let (top, th) = draw_top(grid, rgba, tile, w);
         buf.extend_from_slice(&top);
-        h += th as i32;
+        h += th;
     }
+    Ok((buf, w, h))
+}
 
+/// Une image, ou un APNG en boucle s'il y en a plusieurs.
+fn write_png(
+    path: &str,
+    w: usize,
+    h: usize,
+    frames: &[Vec<u8>],
+    delay_ms: u16,
+) -> Result<(), String> {
+    let fail = |e: png::EncodingError| format!("Erreur écriture PNG {path} : {e}");
     let file = fs::File::create(path).map_err(|e| format!("Erreur création PNG {path} : {e}"))?;
     let mut encoder = png::Encoder::new(io::BufWriter::new(file), w as u32, h as u32);
     encoder.set_color(png::ColorType::Rgba);
     encoder.set_depth(png::BitDepth::Eight);
-    let mut writer = encoder
-        .write_header()
-        .map_err(|e| format!("Erreur header PNG : {e}"))?;
-    writer
-        .write_image_data(&buf)
-        .map_err(|e| format!("Erreur écriture PNG : {e}"))?;
-    Ok(())
+    if frames.len() > 1 {
+        encoder.set_animated(frames.len() as u32, 0).map_err(fail)?;
+        encoder.set_frame_delay(delay_ms, 1000).map_err(fail)?;
+    }
+    let mut writer = encoder.write_header().map_err(fail)?;
+    for frame in frames {
+        writer.write_image_data(frame).map_err(fail)?;
+    }
+    writer.finish().map_err(fail)
+}
+
+pub fn write_image(path: &str, buf: Vec<u8>, w: usize, h: usize) -> Result<(), String> {
+    write_png(path, w, h, &[buf], 0)
+}
+
+pub fn render_preview_png(
+    grid: &VoxelGrid,
+    rgba: &[u8; 1024],
+    path: &str,
+    tile: Option<usize>,
+) -> Result<(), String> {
+    let (buf, w, h) = compose(grid, rgba, tile)?;
+    write_png(path, w, h, &[buf], 0)
+}
+
+/// Une face de voxel dans le repère du personnage, à une orientation quelconque.
+#[derive(Clone)]
+pub struct Face {
+    pub corners: [[f32; 3]; 4],
+    pub normal: [f32; 3],
+    pub color: u8,
+}
+
+/// Faces de la grille qui ne touchent pas un autre voxel.
+pub fn grid_faces(grid: &VoxelGrid) -> Vec<Face> {
+    let mut out = Vec::new();
+    let size = [grid.sx, grid.sy, grid.sz];
+    for z in 0..grid.sz {
+        for y in 0..grid.sy {
+            for x in 0..grid.sx {
+                let color = grid.get(x, y, z);
+                if color == 0 {
+                    continue;
+                }
+                let at = [x, y, z];
+                for (axis, side) in (0..3).flat_map(|a| [(a, 0), (a, 1)]) {
+                    let mut next = at;
+                    next[axis] = (at[axis] + 2 * side).wrapping_sub(1);
+                    if next[axis] < size[axis] && grid.get(next[0], next[1], next[2]) != 0 {
+                        continue;
+                    }
+                    let (u, v) = ((axis + 1) % 3, (axis + 2) % 3);
+                    let corners = [(0, 0), (1, 0), (1, 1), (0, 1)].map(|(du, dv)| {
+                        let mut c = at;
+                        c[axis] += side;
+                        c[u] += du;
+                        c[v] += dv;
+                        c.map(|n| n as f32)
+                    });
+                    let mut normal = [0.0; 3];
+                    normal[axis] = side as f32 * 2.0 - 1.0;
+                    out.push(Face {
+                        corners,
+                        normal,
+                        color,
+                    });
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Rastérise un triangle (x, y écran, profondeur) ; le plus proche l'emporte.
+fn raster(buf: &mut [u8], depth: &mut [f32], w: usize, p: [[f32; 3]; 3], col: [u8; 4]) {
+    let edge = |a: [f32; 3], b: [f32; 3], x: f32, y: f32| {
+        (b[0] - a[0]) * (y - a[1]) - (b[1] - a[1]) * (x - a[0])
+    };
+    let area = edge(p[0], p[1], p[2][0], p[2][1]);
+    if area.abs() < 1e-6 {
+        return;
+    }
+    let low = |k: usize| p[0][k].min(p[1][k]).min(p[2][k]).floor().max(0.0) as usize;
+    let high = |k: usize| p[0][k].max(p[1][k]).max(p[2][k]).ceil() as usize;
+    for y in low(1)..high(1).min(depth.len() / w) {
+        for x in low(0)..high(0).min(w) {
+            let (px, py) = (x as f32 + 0.5, y as f32 + 0.5);
+            let weights = [
+                edge(p[1], p[2], px, py) / area,
+                edge(p[2], p[0], px, py) / area,
+                edge(p[0], p[1], px, py) / area,
+            ];
+            if weights.iter().any(|&v| v < -1e-4) {
+                continue;
+            }
+            let d: f32 = (0..3).map(|i| weights[i] * p[i][2]).sum();
+            let i = y * w + x;
+            if d > depth[i] {
+                depth[i] = d;
+                buf[i * 4..i * 4 + 4].copy_from_slice(&col);
+            }
+        }
+    }
+}
+
+/// Les quatre vues de géométries orientées librement, à cadrage commun, lissées en 2x2.
+pub fn render_posed(frames: &[Vec<Face>], rgba: &[u8; 1024]) -> (Vec<Vec<u8>>, usize, usize) {
+    let mut min = [f32::MAX; 3];
+    let mut max = [f32::MIN; 3];
+    for c in frames.iter().flatten().flat_map(|f| f.corners) {
+        for a in 0..3 {
+            min[a] = min[a].min(c[a]);
+            max[a] = max[a].max(c[a]);
+        }
+    }
+    let [dx, dy, dz] = std::array::from_fn::<f32, 3, _>(|a| max[a] - min[a]);
+    let hw = (480.0 / (dx + dy).max(dz * 2.0)).floor().clamp(4.0, 24.0);
+    let pad = 16.0;
+    let vw = ((dx + dy) * hw + pad * 2.0).ceil() as usize;
+    let vh = ((dx + dy) * hw / 2.0 + dz * hw + pad * 2.0).ceil() as usize;
+
+    let images = frames
+        .iter()
+        .map(|faces| {
+            let mut out = vec![0; vw * 2 * vh * 2 * 4];
+            for view in 0..4 {
+                // Mêmes changements d'axes que `view_grid`, en continu.
+                let turn = |[x, y, z]: [f32; 3]| match view {
+                    0 => [x, -y, z],
+                    1 => [y, x, z],
+                    2 => [-x, y, z],
+                    _ => [-y, -x, z],
+                };
+                let (lo, hi) = (turn(min), turn(max));
+                let origin = [lo[0].min(hi[0]), lo[1].min(hi[1])];
+                let width = if view % 2 == 0 { dy } else { dx };
+
+                let mut buf = BACKGROUND.repeat(vw * 2 * vh * 2);
+                let mut depth = vec![f32::MIN; vw * 2 * vh * 2];
+                for face in faces {
+                    let n = turn(face.normal);
+                    if n.iter().sum::<f32>() <= 1e-4 {
+                        continue;
+                    }
+                    let lit = n.map(|v| v.max(0.0).powi(2));
+                    let light =
+                        (lit[0] * 0.58 + lit[1] * 0.78 + lit[2]) / lit.iter().sum::<f32>();
+                    let ci = (face.color as usize - 1) * 4;
+                    let col = shade([rgba[ci], rgba[ci + 1], rgba[ci + 2], 255], light);
+                    let p = face.corners.map(|c| {
+                        let l = turn(c);
+                        let (x, y, z) = (l[0] - origin[0], l[1] - origin[1], c[2] - min[2]);
+                        [
+                            ((x - y + width) * hw + pad) * 2.0,
+                            ((x + y) * hw / 2.0 + (dz - z) * hw + pad) * 2.0,
+                            x + y + z,
+                        ]
+                    });
+                    raster(&mut buf, &mut depth, vw * 2, [p[0], p[1], p[2]], col);
+                    raster(&mut buf, &mut depth, vw * 2, [p[0], p[2], p[3]], col);
+                }
+
+                let (left, top) = (view % 2 * vw, view / 2 * vh);
+                for y in 0..vh {
+                    for x in 0..vw {
+                        for k in 0..4 {
+                            let at = |sx: usize, sy: usize| {
+                                buf[((y * 2 + sy) * vw * 2 + x * 2 + sx) * 4 + k] as u16
+                            };
+                            out[((top + y) * vw * 2 + left + x) * 4 + k] =
+                                ((at(0, 0) + at(1, 0) + at(0, 1) + at(1, 1)) / 4) as u8;
+                        }
+                    }
+                }
+            }
+            out
+        })
+        .collect();
+    (images, vw * 2, vh * 2)
+}
+
+/// APNG animé, et planche d'au plus 8 images réparties sur le cycle, 4 par ligne.
+pub fn render_animation(
+    frames: &[Vec<u8>],
+    (w, h): (usize, usize),
+    delay_ms: u16,
+    apng: &str,
+    sheet: &str,
+) -> Result<(), String> {
+    write_png(apng, w, h, frames, delay_ms)?;
+
+    let shown = frames.len().min(8);
+    let cols = shown.min(4);
+    let (sw, sh) = (w * cols, h * shown.div_ceil(cols));
+    // Les séparations claires distinguent les images voisines.
+    let mut buf = BACKGROUND.repeat(sw * sh);
+    for n in 0..shown {
+        let frame = &frames[n * frames.len() / shown];
+        let (left, top) = (n % cols * w, n / cols * h);
+        for (y, line) in frame.chunks_exact(w * 4).enumerate() {
+            let at = ((top + y) * sw + left) * 4;
+            buf[at..at + w * 4].copy_from_slice(line);
+            buf[at..at + 4].copy_from_slice(&[240, 240, 240, 255]);
+        }
+        for x in 0..w {
+            let at = (top * sw + left + x) * 4;
+            buf[at..at + 4].copy_from_slice(&[240, 240, 240, 255]);
+        }
+    }
+    write_png(sheet, sw, sh, &[buf], 0)
 }

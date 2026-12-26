@@ -47,6 +47,10 @@ SCÈNE (un JSON avec "tile" : des .vox posés sur une grille de cases)
      {"asset":"herbe.vox",  "de":[0,0,0], "a":[5,4,0]},   // remplit une zone, bornes incluses
      {"asset":"chevalier.vox", "case":[2,1,1], "rot":90}  // un objet
    ]}
+  "anim":"marche" sur un objet fait jouer cette animation, lue dans le .json de même nom que
+  l'asset (un personnage à "parts"). --preview ajoute alors <p>.anim.png et <p>.planche.png.
+  La boucle dure autant que l'animation la plus longue ; les autres sont ajustées pour y
+  tenir un nombre entier de fois. Les personnages animent sur place, à 12 images/s.
   "asset" est relatif au dossier du JSON. Les cases sont [x, y, niveau], à partir de 0.
   "case" est le coin minimal de l'objet : un asset 16x16x32 occupe sa case et celle du dessus.
   "rot" : 0, 90, 180, 270, antihoraire vu du dessus ; l'avant passe de -Y à +X, +Y, -X.
@@ -58,6 +62,36 @@ SCÈNE (un JSON avec "tile" : des .vox posés sur une grille de cases)
   l'aperçu. Sous les 4 vues, une vue de dessus quadrillée par case (+X à droite, +Y en haut,
   case [0,0] en bas à gauche, niveaux bas plus sombres).
   La sortie ajoute "taille" (en cases) et "objets" : [{"index","asset","cases"}].
+
+PERSONNAGE ANIMABLE (un JSON avec "parts" : morceaux séparés et squelette)
+  {"size":[16,16,32], "palette":{...},
+   "parts":[
+     {"nom":"torse", "ops":[...]},
+     {"nom":"bras_g", "parent":"torse", "pivot":[13,9,19], "ops":[...]}
+   ],
+   "poses":{"salut":{"bras_g":[-90,0,0]}, "repos":{}},  // facultatif, aperçu seulement
+   "animations":{"coucou":{"poses":["repos","salut"], "duree":0.8}}}
+  Tous les morceaux sont dessinés dans le même repère (celui de "size") avec les ops
+  habituelles. "pivot" est l'articulation, en coordonnées de COINS de voxel (le voxel x
+  va de x à x+1 ; décimales permises), obligatoire avec un parent, sinon le milieu du sol.
+  Noms : lettres, chiffres, _ et -. "_g" / "_d" = gauche / droite du personnage (+X / -X).
+  Poses : degrés autour de X puis Y puis Z (règle de la main droite), héritées par les
+  enfants. Un X négatif lève vers l'avant un membre qui pend.
+
+  Écrit <sortie>.vox (personnage assemblé, pour les scènes) et le dossier <sortie>/ :
+  un .vox rogné par morceau, et rig.json :
+    {"parts":[{"nom","vox","parent","pivot","translation","offset","taille"}]}
+      translation : pivot du morceau par rapport au pivot du parent (ou à l'origine)
+      offset      : coin minimal du .vox du morceau par rapport à son pivot
+  Ces vecteurs sont en voxels, Z vers le haut. Vers Bevy (Y vers le haut) : (x,y,z) ->
+  (x, z, -y), pour les positions comme pour les axes de rotation.
+  --preview <p.png> ajoute une image <p>.<pose>.png par pose, chaque morceau étant tourné
+  autour de son pivot comme dans un moteur 3D.
+  Animations : les poses citées sont enchaînées en boucle (la dernière revient à la
+  première), amorties à chaque pose, à 24 images/s ; "duree" = un cycle, de 0.1 à 10 s. --preview
+  ajoute <p>.<nom>.anim.png (PNG animé) et <p>.<nom>.planche.png (8 images au plus, de
+  gauche à droite puis de haut en bas). Une IA ne voit que la 1re image d'un APNG :
+  lire la planche.
 
 SORTIE
   stdout : {"output","bytes","voxels","bbox":{"min","max"},"warnings":[...],"preview"}

@@ -30,11 +30,52 @@
   {
    "asset": "chevalier.vox",
    "case": [
+    1,
+    2,
+    1
+   ],
+   "rot": 90,
+   "anim": "attaque"
+  },
+  {
+   "asset": "chevalier.vox",
+   "case": [
     2,
     2,
     1
    ],
-   "rot": 0
+   "rot": 270,
+   "anim": "attaque"
+  },
+  {
+   "asset": "chevalier.vox",
+   "case": [
+    4,
+    3,
+    1
+   ],
+   "rot": 0,
+   "anim": "idle"
+  },
+  {
+   "asset": "chevalier.vox",
+   "case": [
+    2,
+    0,
+    1
+   ],
+   "rot": 90,
+   "anim": "marche"
+  },
+  {
+   "asset": "chevalier.vox",
+   "case": [
+    4,
+    0,
+    1
+   ],
+   "rot": 90,
+   "anim": "course"
   },
   {
    "asset": "cosmonaute.vox",
@@ -49,7 +90,7 @@
    "asset": "buisson.vox",
    "case": [
     0,
-    2,
+    3,
     1
    ],
    "rot": 0
@@ -66,7 +107,7 @@
   {
    "asset": "buisson.vox",
    "case": [
-    1,
+    0,
     0,
     1
    ],

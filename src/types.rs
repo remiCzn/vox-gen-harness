@@ -84,4 +84,37 @@ pub struct Placement {
     pub a: Option<Vec3>,
     #[serde(default)]
     pub rot: i32,
+    /// Animation jouée dans l'aperçu, lue dans le .json voisin de l'asset.
+    pub anim: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RigSpec {
+    pub size: [usize; 3],
+    pub palette: BTreeMap<String, String>,
+    pub parts: Vec<Part>,
+    /// Rotations en degrés par morceau, pour l'aperçu seulement.
+    #[serde(default)]
+    pub poses: BTreeMap<String, BTreeMap<String, [f32; 3]>>,
+    #[serde(default)]
+    pub animations: BTreeMap<String, Animation>,
+}
+
+/// Poses enchaînées en boucle, pour l'aperçu seulement.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Animation {
+    pub poses: Vec<String>,
+    /// Durée d'un cycle en secondes.
+    pub duree: f32,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Part {
+    pub nom: String,
+    pub parent: Option<String>,
+    pub pivot: Option<[f32; 3]>,
+    pub ops: Vec<serde_json::Value>,
 }

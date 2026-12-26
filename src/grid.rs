@@ -7,6 +7,7 @@ fn clip(lo: i32, hi: i32, size: usize) -> std::ops::RangeInclusive<i32> {
     lo.max(0)..=hi.min(size as i32 - 1)
 }
 
+#[derive(Clone)]
 pub struct VoxelGrid {
     pub sx: usize,
     pub sy: usize,
